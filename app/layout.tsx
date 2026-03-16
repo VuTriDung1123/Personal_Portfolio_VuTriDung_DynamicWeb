@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import GlobalAudio from "@/components/GlobalAudio";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -13,8 +14,10 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "VuTriDung's Portfolio",
-  description: "Portfolio cá nhân của Vũ Trí Dũng - Web Developer & Blockchain Enthusiast",
+  title: "VuTriDung's Portfolio | Terminal",
+  description: "Portfolio cá nhân của Vũ Trí Dũng - Web Developer & Cyber Security Enthusiast.",
+  keywords: ["Vũ Trí Dũng", "Portfolio", "Hacker", "Fullstack Developer", "Next.js"],
+  authors: [{ name: "Vu Tri Dung" }],
 };
 
 export default function RootLayout({
@@ -24,9 +27,8 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
+      <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
+        <GlobalAudio />
         {children}
       </body>
     </html>
