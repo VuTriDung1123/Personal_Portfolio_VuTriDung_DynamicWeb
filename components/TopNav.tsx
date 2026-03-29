@@ -71,7 +71,7 @@ export default function TopNav({ t, currentLang, setCurrentLang, resumeUrl }: To
 
       {/* Nút bên phải */}
       <div className="flex items-center gap-2 shrink-0 w-auto justify-end">
-        <a href="https://personal-portfolio-vu-tri-dung-saku.vercel.app" target="_blank" className="hidden lg:flex items-center justify-center h-9 px-2 border border-[#ff69b4] text-[#ff69b4] font-bold text-sm rounded hover:bg-[#ff69b4] hover:text-white transition-all duration-300">
+        <a href="https://portfolio-vutridung-sakuramode.vercel.app" target="_blank" className="hidden lg:flex items-center justify-center h-9 px-2 border border-[#ff69b4] text-[#ff69b4] font-bold text-sm rounded hover:bg-[#ff69b4] hover:text-white transition-all duration-300">
            🌸 SAKURA
         </a>
 
