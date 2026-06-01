@@ -1,5 +1,3 @@
-// prisma/schema.prisma
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -11,16 +9,21 @@ datasource db {
 }
 
 model Post {
-  id        String   @id @default(uuid())
-  title     String
-  content   String
+  id        String   @id @default(uuid()) 
+  
+  titleVi   String   @map("title")
+  titleEn   String   @default("")
+  titleJp   String   @default("")
+  
+  contentVi String   @db.Text @map("content")
+  contentEn String   @db.Text @default("")
+  contentJp String   @db.Text @default("")
+  
   tag       String?
-  language  String   @default("vi")
   images    String   @default("[]")
   createdAt DateTime @default(now())
 }
 
-// [ĐỔI TÊN Ở ĐÂY]
 model PageSection {
   id          String   @id @default(uuid())
   sectionKey  String   @unique 

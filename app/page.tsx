@@ -14,14 +14,8 @@ import TypewriterText from "@/components/TypewriterText";
 import { translations, Lang } from "@/lib/data"; 
 import { getAllPosts, getPostsByTag, getSectionContent } from "@/lib/actions";
 
-// --- DỮ LIỆU TÊN ---
-const MY_NAMES = {
-    vi: "Vũ Trí Dũng",
-    en: "David Miller",
-    jp: "明菜青い" 
-};
+const MY_NAMES = { vi: "Vũ Trí Dũng", en: "David Miller", jp: "明菜青い" };
 
-// --- LOGS KHỞI ĐỘNG ---
 const SYSTEM_LOGS = [
     "INITIALIZING_CONNECTION...",
     "BYPASSING_FIREWALL_LAYER_1...",
@@ -33,8 +27,7 @@ const SYSTEM_LOGS = [
     "ROOT_ACCESS_GRANTED."
 ];
 
-// --- TYPES ---
-type Post = { id: string; title: string; images: string; createdAt: Date | string; tag?: string; language?: string; content?: string; };
+type Post = { id: string; titleVi: string; titleEn: string; titleJp: string; images: string; createdAt: Date | string; tag?: string; };
 type SectionData = { contentEn: string; contentVi: string; contentJp: string; };
 type BoxItem = { label: string; value: string; };
 type SectionBox = { id: string; title: string; items: BoxItem[]; };
@@ -96,21 +89,29 @@ export default function HackerHome() {
             setDynamicSections(secs);
             if (secs.global_config) try { setGlobalConfig(JSON.parse(secs.global_config.contentEn)); } catch { /* ignore */ }
         })
-    ]);
-
-    let logIndex = 0;
-    const interval = setInterval(() => {
-        if (logIndex < SYSTEM_LOGS.length) {
-            setLogs(prev => [...prev, SYSTEM_LOGS[logIndex]]);
-            logIndex++;
+    ]).finally(() => {
+        const hasVisited = sessionStorage.getItem("hacker_intro_played");
+        if (hasVisited) {
+            setIsLoading(false);
         } else {
-            clearInterval(interval);
-            setShowAccessGranted(true);
-            setTimeout(() => setIsLoading(false), 800); 
+            let logIndex = 0;
+            const interval = setInterval(() => {
+                if (logIndex < SYSTEM_LOGS.length) {
+                    setLogs(prev => [...prev, SYSTEM_LOGS[logIndex]]);
+                    logIndex++;
+                } else {
+                    clearInterval(interval);
+                    setShowAccessGranted(true);
+                    setTimeout(() => {
+                        setIsLoading(false);
+                        sessionStorage.setItem("hacker_intro_played", "true");
+                    }, 800); 
+                }
+            }, 150);
+            return () => clearInterval(interval);
         }
-    }, 150);
-
-    return () => clearInterval(interval);
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const getTxt = (key: string) => { const d = dynamicSections[key]; if(!d) return null; return (currentLang==='en'?d.contentEn:(currentLang==='vi'?d.contentVi:d.contentJp)) || null; };
@@ -122,17 +123,15 @@ export default function HackerHome() {
   })();
 
   let typewriterWords = ["Developer", "Hacker", "Security"]; 
-  try { if (hero.typewriter) typewriterWords = JSON.parse(hero.typewriter);
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  } catch (error) {}
+  try { if (hero.typewriter) typewriterWords = JSON.parse(hero.typewriter); } catch {}
   
   const currentMainName = MY_NAMES[currentLang]; 
   const subNames = [ { lang: 'vi', label: 'VN', val: MY_NAMES.vi }, { lang: 'en', label: 'GB', val: MY_NAMES.en }, { lang: 'jp', label: 'JP', val: MY_NAMES.jp } ].filter(n => n.val !== currentMainName);
 
   const getCoverImage = (jsonString: string) => { try { const arr = JSON.parse(jsonString); return arr.length > 0 ? arr[0] : "https://placehold.co/600x400/000/00ff41?text=No+Image"; } catch { return "https://placehold.co/600x400/000/00ff41?text=Error"; } };
+  const getTitle = (p: Post) => currentLang === 'vi' ? p.titleVi : currentLang === 'jp' ? p.titleJp : p.titleEn;
   const scrollCarousel = (id: string, direction: number) => { const container = document.getElementById(id); if (container) container.scrollBy({ left: direction * 300, behavior: 'smooth' }); };
 
-  // --- FIX LỖI "IS NOT DEFINED" BẰNG CÁCH KHAI BÁO CÁC BIẾN NÀY ---
   const profileBoxes = getJson<SectionBox[]>('profile');
   const contactBoxes = getJson<SectionBox[]>('contact');
   const experienceData = getJson<ExpGroup[]>('experience');
@@ -141,8 +140,7 @@ export default function HackerHome() {
   const careerText = getTxt('career');
 
   const filterProjects = (projects: Post[]) => {
-      let res = [...projects];
-      if (projLang !== "ALL") res = res.filter(p => p.language?.toLowerCase() === projLang.toLowerCase());
+      const res = [...projects];
       res.sort((a, b) => { const tA = new Date(a.createdAt).getTime(); const tB = new Date(b.createdAt).getTime(); return projSort === "newest" ? tB - tA : tA - tB; });
       return res;
   };
@@ -170,7 +168,6 @@ export default function HackerHome() {
               </div>
           ) : (
               <div className="relative z-10">
-                  {/* --- HERO SECTION --- */}
                   <section id="home" className="hero">
                       <div className="hero-text">
                           <h3 className="text-[#00ff41] text-2xl mb-2">&gt; {hero.greeting}</h3>
@@ -196,7 +193,6 @@ export default function HackerHome() {
                   </section>
 
                   <div className="max-w-[1200px] mx-auto px-5">
-                      
                       <section id="about" className="content-section">
                         <ScrollReveal><h2>{t.sec_about}</h2>{aboutText ? <p style={{whiteSpace: 'pre-line'}}>{aboutText}</p> : <NoDataDisplay section="ABOUT ME" />}</ScrollReveal>
                       </section>
@@ -224,9 +220,9 @@ export default function HackerHome() {
                       <section id="certificates" className="content-section">
                         <ScrollReveal>
                           <h2>{t.sec_cert}</h2>
-                          <h3 className="carousel-title">{t.cat_lang}</h3><div className="carousel-wrapper"><button className="nav-btn prev-btn" onClick={() => scrollCarousel('lang-certs', -1)}>&#10094;</button><div className="carousel-container" id="lang-certs">{dbLangCerts.length > 0 ? (dbLangCerts.map((post) => (<Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none"><img src={getCoverImage(post.images)} alt={post.title} loading="lazy" /><div className="card-info"><h4>{post.title}</h4><p className="text-[#00ff41] text-xs mt-1">&gt;&gt; VIEW CERT</p></div></Link>))) : <NoDataDisplay section="CERTS" />}</div><button className="nav-btn next-btn" onClick={() => scrollCarousel('lang-certs', 1)}>&#10095;</button></div>
-                          <h3 className="carousel-title mt-10">{t.cat_tech}</h3><div className="carousel-wrapper"><button className="nav-btn prev-btn" onClick={() => scrollCarousel('tech-certs', -1)}>&#10094;</button><div className="carousel-container" id="tech-certs">{dbTechCerts.length > 0 ? (dbTechCerts.map((post) => (<Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none"><img src={getCoverImage(post.images)} alt={post.title} loading="lazy" /><div className="card-info"><h4>{post.title}</h4><p className="text-[#00ff41] text-xs mt-1">&gt;&gt; VIEW CERT</p></div></Link>))) : <NoDataDisplay section="CERTS" />}</div><button className="nav-btn next-btn" onClick={() => scrollCarousel('tech-certs', 1)}>&#10095;</button></div>
-                          <h3 className="carousel-title mt-10">{currentLang === 'vi' ? 'CHỨNG CHỈ KHÁC' : (currentLang === 'jp' ? 'その他の証明書' : 'OTHER CERTS')}</h3><div className="carousel-wrapper"><button className="nav-btn prev-btn" onClick={() => scrollCarousel('other-certs', -1)}>&#10094;</button><div className="carousel-container" id="other-certs">{dbOtherCerts.length > 0 ? (dbOtherCerts.map((post) => (<Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none"><img src={getCoverImage(post.images)} alt={post.title} loading="lazy" /><div className="card-info"><h4>{post.title}</h4><p className="text-[#00ff41] text-xs mt-1">&gt;&gt; VIEW CERT</p></div></Link>))) : <NoDataDisplay section="CERTS" />}</div><button className="nav-btn next-btn" onClick={() => scrollCarousel('other-certs', 1)}>&#10095;</button></div>
+                          <h3 className="carousel-title">{t.cat_lang}</h3><div className="carousel-wrapper"><button className="nav-btn prev-btn" onClick={() => scrollCarousel('lang-certs', -1)}>&#10094;</button><div className="carousel-container" id="lang-certs">{dbLangCerts.length > 0 ? (dbLangCerts.map((post) => (<Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none"><img src={getCoverImage(post.images)} alt={getTitle(post)} loading="lazy" /><div className="card-info"><h4>{getTitle(post)}</h4><p className="text-[#00ff41] text-xs mt-1">&gt;&gt; VIEW CERT</p></div></Link>))) : <NoDataDisplay section="CERTS" />}</div><button className="nav-btn next-btn" onClick={() => scrollCarousel('lang-certs', 1)}>&#10095;</button></div>
+                          <h3 className="carousel-title mt-10">{t.cat_tech}</h3><div className="carousel-wrapper"><button className="nav-btn prev-btn" onClick={() => scrollCarousel('tech-certs', -1)}>&#10094;</button><div className="carousel-container" id="tech-certs">{dbTechCerts.length > 0 ? (dbTechCerts.map((post) => (<Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none"><img src={getCoverImage(post.images)} alt={getTitle(post)} loading="lazy" /><div className="card-info"><h4>{getTitle(post)}</h4><p className="text-[#00ff41] text-xs mt-1">&gt;&gt; VIEW CERT</p></div></Link>))) : <NoDataDisplay section="CERTS" />}</div><button className="nav-btn next-btn" onClick={() => scrollCarousel('tech-certs', 1)}>&#10095;</button></div>
+                          <h3 className="carousel-title mt-10">{currentLang === 'vi' ? 'CHỨNG CHỈ KHÁC' : (currentLang === 'jp' ? 'その他の証明書' : 'OTHER CERTS')}</h3><div className="carousel-wrapper"><button className="nav-btn prev-btn" onClick={() => scrollCarousel('other-certs', -1)}>&#10094;</button><div className="carousel-container" id="other-certs">{dbOtherCerts.length > 0 ? (dbOtherCerts.map((post) => (<Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none"><img src={getCoverImage(post.images)} alt={getTitle(post)} loading="lazy" /><div className="card-info"><h4>{getTitle(post)}</h4><p className="text-[#00ff41] text-xs mt-1">&gt;&gt; VIEW CERT</p></div></Link>))) : <NoDataDisplay section="CERTS" />}</div><button className="nav-btn next-btn" onClick={() => scrollCarousel('other-certs', 1)}>&#10095;</button></div>
                         </ScrollReveal>
                       </section>
 
@@ -237,7 +233,7 @@ export default function HackerHome() {
                       <section id="achievements" className="content-section">
                         <ScrollReveal>
                           <h2>{t.sec_achievements}</h2><p style={{marginBottom: '20px', color: '#bbb'}}>{t.achievements_desc}</p>
-                          <div className="carousel-wrapper"><button className="nav-btn prev-btn" onClick={() => scrollCarousel('achievements-list', -1)}>&#10094;</button><div className="carousel-container" id="achievements-list">{dbAchievements.length > 0 ? (dbAchievements.map((post) => (<Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none"><img src={getCoverImage(post.images)} alt={post.title} loading="lazy" /><div className="card-info"><h4>{post.title}</h4><p className="text-[#00ff41] text-xs mt-1">&gt;&gt; VIEW ITEM</p></div></Link>))) : <NoDataDisplay section="ACHIEVEMENTS" />}</div><button className="nav-btn next-btn" onClick={() => scrollCarousel('achievements-list', 1)}>&#10095;</button></div>
+                          <div className="carousel-wrapper"><button className="nav-btn prev-btn" onClick={() => scrollCarousel('achievements-list', -1)}>&#10094;</button><div className="carousel-container" id="achievements-list">{dbAchievements.length > 0 ? (dbAchievements.map((post) => (<Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none"><img src={getCoverImage(post.images)} alt={getTitle(post)} loading="lazy" /><div className="card-info"><h4>{getTitle(post)}</h4><p className="text-[#00ff41] text-xs mt-1">&gt;&gt; VIEW ITEM</p></div></Link>))) : <NoDataDisplay section="ACHIEVEMENTS" />}</div><button className="nav-btn next-btn" onClick={() => scrollCarousel('achievements-list', 1)}>&#10095;</button></div>
                         </ScrollReveal>
                       </section>
 
@@ -280,8 +276,7 @@ export default function HackerHome() {
                       <section id="projects" className="content-section">
                         <ScrollReveal>
                           <h2>{t.sec_proj}</h2>
-                          <div className="mb-8 border border-[#00ff41] p-4 bg-[#050505] flex flex-wrap gap-4 justify-between items-center shadow-[0_0_10px_rgba(0,255,65,0.2)]">
-                              <div className="flex gap-4 items-center flex-wrap"><span className="text-[#00ff41] font-bold text-sm tracking-widest">&gt; FILTER_LANG:</span>{[{v: "ALL", l: "ALL"}, {v: "vi", l: "VI"}, {v: "en", l: "EN"}, {v: "jp", l: "JP"}].map(opt => (<button key={opt.v} onClick={() => setProjLang(opt.v)} className={`px-3 py-1 font-mono text-sm border border-[#00ff41] transition-all hover:shadow-[0_0_5px_#00ff41] ${projLang === opt.v ? 'bg-[#00ff41] text-black font-bold' : 'bg-transparent text-[#00ff41]'}`}>[{opt.l}]</button>))}</div>
+                          <div className="mb-8 border border-[#00ff41] p-4 bg-[#050505] flex flex-wrap gap-4 justify-end items-center shadow-[0_0_10px_rgba(0,255,65,0.2)]">
                               <button onClick={() => setProjSort(prev => prev === "newest" ? "oldest" : "newest")} className="flex items-center gap-2 text-[#00ff41] hover:text-white transition-colors text-sm font-mono border-b border-transparent hover:border-[#00ff41]"><span>{projSort === "newest" ? "▼" : "▲"}</span><span>SORT: {projSort === "newest" ? "LATEST" : "OLDEST"}</span></button>
                           </div>
 
@@ -295,15 +290,14 @@ export default function HackerHome() {
                                           <div className="carousel-container" id={cat.id}>{filtered.length > 0 ? (filtered.map((post) => (
                                               <Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none">
                                                   <div className="relative h-40 w-full overflow-hidden border-b border-[#00ff41]">
-                                                      <img src={getCoverImage(post.images)} alt={post.title} loading="lazy" style={{height: '100%', width: '100%', objectFit: 'cover'}} />
-                                                      {post.language && <div className="absolute top-0 right-0 bg-black border-l border-b border-[#00ff41] px-2 py-1 text-[10px] text-[#00ff41] font-mono font-bold">{post.language.toUpperCase()}</div>}
+                                                      <img src={getCoverImage(post.images)} alt={getTitle(post)} loading="lazy" style={{height: '100%', width: '100%', objectFit: 'cover'}} />
                                                   </div>
                                                   <div className="card-info">
-                                                      <h4 className="text-xl text-white truncate">{post.title}</h4>
+                                                      <h4 className="text-xl text-white truncate">{getTitle(post)}</h4>
                                                       <div className="flex justify-between items-center mt-2 border-t border-[#333] pt-2"><span className="text-gray-500 text-xs">{new Date(post.createdAt).toLocaleDateString()}</span><p className="text-[#00ff41] text-xs">&gt;&gt; READ</p></div>
                                                   </div>
                                               </Link>
-                                          ))) : <NoDataDisplay section={`PROJECTS [${projLang}]`} />}</div>
+                                          ))) : <NoDataDisplay section={`PROJECTS`} />}</div>
                                           <button className="nav-btn next-btn" onClick={() => scrollCarousel(cat.id, 1)} >&#10095;</button>
                                       </div>
                                   </div>
@@ -315,7 +309,7 @@ export default function HackerHome() {
                       <section id="blog" className="content-section">
                         <ScrollReveal>
                           <div className="flex justify-between items-end mb-5"><h2>09. {t.nav_blog}</h2><Link href="/blog" className="text-[#00ff41] text-xl hover:underline">View All &gt;&gt;&gt;</Link></div>
-                          <div className="carousel-wrapper"><div className="carousel-container">{latestPosts.length > 0 ? (latestPosts.map((post) => (<Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none" style={{minWidth: '300px'}}><img src={getCoverImage(post.images)} alt={post.title} loading="lazy" /><div className="card-info"><h4>{post.title}</h4><p className="text-sm text-gray-400 my-2">{new Date(post.createdAt).toLocaleDateString()}</p><p className="text-[#00ff41] text-xs">&gt;&gt; ACCESS LOG</p></div></Link>))) : <NoDataDisplay section="BLOG" />}</div></div>
+                          <div className="carousel-wrapper"><div className="carousel-container">{latestPosts.length > 0 ? (latestPosts.map((post) => (<Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none" style={{minWidth: '300px'}}><img src={getCoverImage(post.images)} alt={getTitle(post)} loading="lazy" /><div className="card-info"><h4>{getTitle(post)}</h4><p className="text-sm text-gray-400 my-2">{new Date(post.createdAt).toLocaleDateString()}</p><p className="text-[#00ff41] text-xs">&gt;&gt; ACCESS LOG</p></div></Link>))) : <NoDataDisplay section="BLOG" />}</div></div>
                         </ScrollReveal>
                       </section>
 
@@ -323,10 +317,10 @@ export default function HackerHome() {
                         <ScrollReveal>
                           <h2>10. GALLERY</h2> 
                           <h3 className="carousel-title">{t.cat_it_event}</h3>
-                          <div className="carousel-wrapper"><button className="nav-btn prev-btn" onClick={() => scrollCarousel('it-gallery', -1)} >&#10094;</button><div className="carousel-container" id="it-gallery">{dbItEvents.length > 0 ? (dbItEvents.map((post) => (<Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none"><img src={getCoverImage(post.images)} alt={post.title} loading="lazy" /><div className="card-info"><h4>{post.title}</h4><p className="text-[#00ff41] text-xs mt-1">&gt;&gt; VIEW ALBUM</p></div></Link>))) : <NoDataDisplay section="EVENTS" />}</div><button className="nav-btn next-btn" onClick={() => scrollCarousel('it-gallery', 1)} >&#10095;</button></div>
+                          <div className="carousel-wrapper"><button className="nav-btn prev-btn" onClick={() => scrollCarousel('it-gallery', -1)} >&#10094;</button><div className="carousel-container" id="it-gallery">{dbItEvents.length > 0 ? (dbItEvents.map((post) => (<Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none"><img src={getCoverImage(post.images)} alt={getTitle(post)} loading="lazy" /><div className="card-info"><h4>{getTitle(post)}</h4><p className="text-[#00ff41] text-xs mt-1">&gt;&gt; VIEW ALBUM</p></div></Link>))) : <NoDataDisplay section="EVENTS" />}</div><button className="nav-btn next-btn" onClick={() => scrollCarousel('it-gallery', 1)} >&#10095;</button></div>
                           
                           <h3 className="carousel-title mt-10">{currentLang === 'vi' ? 'SỰ KIỆN KHÁC' : (currentLang === 'jp' ? 'その他のイベント' : 'OTHER EVENTS')}</h3>
-                          <div className="carousel-wrapper"><button className="nav-btn prev-btn" onClick={() => scrollCarousel('other-gallery', -1)} >&#10094;</button><div className="carousel-container" id="other-gallery">{dbOtherEvents.length > 0 ? (dbOtherEvents.map((post) => (<Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none"><img src={getCoverImage(post.images)} alt={post.title} loading="lazy" /><div className="card-info"><h4>{post.title}</h4><p className="text-[#00ff41] text-xs mt-1">&gt;&gt; VIEW ALBUM</p></div></Link>))) : <NoDataDisplay section="EVENTS" />}</div><button className="nav-btn next-btn" onClick={() => scrollCarousel('other-gallery', 1)} >&#10095;</button></div>
+                          <div className="carousel-wrapper"><button className="nav-btn prev-btn" onClick={() => scrollCarousel('other-gallery', -1)} >&#10094;</button><div className="carousel-container" id="other-gallery">{dbOtherEvents.length > 0 ? (dbOtherEvents.map((post) => (<Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none"><img src={getCoverImage(post.images)} alt={getTitle(post)} loading="lazy" /><div className="card-info"><h4>{getTitle(post)}</h4><p className="text-[#00ff41] text-xs mt-1">&gt;&gt; VIEW ALBUM</p></div></Link>))) : <NoDataDisplay section="EVENTS" />}</div><button className="nav-btn next-btn" onClick={() => scrollCarousel('other-gallery', 1)} >&#10095;</button></div>
                         </ScrollReveal>
                       </section>
                       

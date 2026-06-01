@@ -11,7 +11,7 @@ import AiChatBox from "@/components/AiChatBox";
 import { translations, Lang } from "@/lib/data"; 
 import { getAllPosts, getSectionContent } from "@/lib/actions"; 
 
-type Post = { id: string; title: string; images: string; createdAt: Date | string; tag?: string; language?: string; content?: string; };
+type Post = { id: string; titleVi: string; titleEn: string; titleJp: string; images: string; createdAt: Date | string; tag?: string; };
 
 const ALL_TAGS = [
     { value: "ALL", label: "ALL_LOGS" },
@@ -38,7 +38,6 @@ export default function HackerBlogPage() {
   const t = translations[currentLang]; 
 
   useEffect(() => {
-    // Chỉ đọc lần đầu không gọi lại setState nếu không cần thiết
     const savedLang = localStorage.getItem("sakura_lang") as Lang;
     if (savedLang && ['en', 'vi', 'jp'].includes(savedLang) && savedLang !== currentLang) {
         setCurrentLang(savedLang);
@@ -70,9 +69,14 @@ export default function HackerBlogPage() {
       return key;
   };
 
+  const getTitle = (p: Post) => currentLang === 'vi' ? p.titleVi : currentLang === 'jp' ? p.titleJp : p.titleEn;
+
   const filteredPosts = useMemo(() => {
     let result = [...posts];
-    if (search.trim()) result = result.filter(p => p.title.toLowerCase().includes(search.toLowerCase()));
+    if (search.trim()) {
+        const s = search.toLowerCase();
+        result = result.filter(p => p.titleVi.toLowerCase().includes(s) || p.titleEn.toLowerCase().includes(s) || p.titleJp.toLowerCase().includes(s));
+    }
     if (selectedTag !== "ALL") result = result.filter(p => p.tag === selectedTag);
     result.sort((a, b) => {
         const dateA = new Date(a.createdAt).getTime(); const dateB = new Date(b.createdAt).getTime();
@@ -94,7 +98,6 @@ export default function HackerBlogPage() {
                 <p className="text-gray-500 italic">&lt; Accessing global database of projects & activities... /&gt;</p>
             </div>
 
-            {/* BỘ LỌC */}
             <div className="bg-[#050505] border border-[#00ff41] p-6 mb-10 shadow-[0_0_15px_rgba(0,255,65,0.1)]">
                 <div className="flex flex-wrap gap-4 justify-between items-center mb-4">
                     <input type="text" placeholder={getTrans('search_ph')} value={search} onChange={(e) => setSearch(e.target.value)} className="flex-1 bg-black border border-[#333] focus:border-[#00ff41] text-[#00ff41] p-3 outline-none" />
@@ -111,7 +114,6 @@ export default function HackerBlogPage() {
                 </div>
             </div>
 
-            {/* DANH SÁCH */}
             {isLoading ? (
                 <div className="text-center text-[#00ff41] text-2xl py-20">LOADING_ARCHIVE... <span className="animate-pulse">_</span></div>
             ) : (
@@ -120,12 +122,11 @@ export default function HackerBlogPage() {
                         filteredPosts.map(post => (
                             <Link key={post.id} href={`/blog/${post.id}`} className="card block text-decoration-none group">
                                 <div className="relative h-48 w-full overflow-hidden border-b border-[#00ff41]">
-                                    <img src={getCover(post.images)} alt={post.title} loading="lazy" className="w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all duration-500" />
-                                    {post.language && <div className="absolute top-0 right-0 bg-black border-l border-b border-[#00ff41] px-2 py-1 text-[10px] text-[#00ff41] font-mono font-bold">{post.language.toUpperCase()}</div>}
+                                    <img src={getCover(post.images)} alt={getTitle(post)} loading="lazy" className="w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all duration-500" />
                                 </div>
                                 <div className="card-info bg-[#0a0a0a] p-5 h-full flex flex-col justify-between">
                                     <span className="text-[#008f11] text-xs font-bold mb-2">//{ALL_TAGS.find(t => t.value === post.tag)?.label || post.tag}</span>
-                                    <h3 className="text-xl text-white mb-4 line-clamp-2">{post.title}</h3>
+                                    <h3 className="text-xl text-white mb-4 line-clamp-2">{getTitle(post)}</h3>
                                     <div className="flex justify-between items-center border-t border-[#333] pt-3 mt-auto">
                                         <span className="text-gray-500 text-xs">{new Date(post.createdAt).toLocaleDateString()}</span>
                                         <span className="text-[#00ff41] text-xs font-bold group-hover:underline">&gt;&gt; READ</span>
