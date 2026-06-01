@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
+import ReCAPTCHA from "react-google-recaptcha";
 import MatrixRain from "@/components/MatrixRain";
 import { getSectionContent } from "@/lib/actions";
 import { Lang } from "@/lib/data";
@@ -14,6 +15,10 @@ export default function HackerFaqPage() {
     const [allFaq, setAllFaq] = useState<{ en: FaqItem[], vi: FaqItem[], jp: FaqItem[] }>({ en: [], vi: [], jp: [] });
     const [isLoading, setIsLoading] = useState(true);
     const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
+
+    const [isSending, setIsSending] = useState(false);
+    const [sendMsg, setSendMsg] = useState<{ text: string, type: 'success' | 'error' | '' }>({ text: '', type: '' });
+    const recaptchaRef = useRef<ReCAPTCHA>(null);
 
     useEffect(() => {
         const savedLang = localStorage.getItem("sakura_lang") as Lang;
@@ -39,6 +44,52 @@ export default function HackerFaqPage() {
 
     const toggleFaq = (index: number) => setExpandedIndex(expandedIndex === index ? null : index);
     const currentList = allFaq[viewLang];
+
+    const handleSendMail = async (e: React.FormEvent<HTMLFormElement>) => {
+        e.preventDefault();
+        
+        const token = recaptchaRef.current?.getValue();
+        if (!token) {
+            setSendMsg({ text: '[ERROR]: MISSING_HUMAN_VERIFICATION', type: 'error' });
+            return;
+        }
+
+        setIsSending(true);
+        setSendMsg({ text: '> UPLOADING_PAYLOAD...', type: '' });
+
+        const formData = new FormData(e.currentTarget);
+        formData.append('recaptchaToken', token); 
+        
+        const file = formData.get('file') as File;
+        if (file && file.size > 4 * 1024 * 1024) {
+            setSendMsg({ text: '[ERROR]: FILE_TOO_LARGE (Max 4MB)', type: 'error' });
+            setIsSending(false);
+            return;
+        }
+
+        try {
+            const res = await fetch('/api/contact', {
+                method: 'POST',
+                body: formData,
+            });
+
+            if (res.ok) {
+                setSendMsg({ text: '[SUCCESS]: MESSAGE_TRANSMITTED_TO_OWNER', type: 'success' });
+                (e.target as HTMLFormElement).reset(); 
+                recaptchaRef.current?.reset();
+            } else {
+                const errorData = await res.json();
+                setSendMsg({ text: errorData.error || '[ERROR]: TRANSMISSION_FAILED', type: 'error' });
+                recaptchaRef.current?.reset();
+            }
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        } catch (error) {
+            setSendMsg({ text: '[ERROR]: NETWORK_INTERFERENCE', type: 'error' });
+        } finally {
+            setIsSending(false);
+            setTimeout(() => setSendMsg({ text: '', type: '' }), 5000); 
+        }
+    };
 
     return (
         <main className="min-h-screen font-mono text-[#00ff41] relative bg-black text-lg">
@@ -77,7 +128,7 @@ export default function HackerFaqPage() {
                             currentList.map((item, index) => (
                                 <div key={index} className="bg-[#050505] border border-[#008f11] transition-all hover:border-[#00ff41]">
                                     <button onClick={() => toggleFaq(index)} className={`w-full text-left p-5 border-none text-[#00ff41] text-xl font-bold cursor-pointer flex items-center justify-between ${expandedIndex === index ? 'bg-[#00ff41]/10' : 'bg-transparent'}`}>
-                                        <span className="flex gap-3 items-center"><span className="text-[#008f11]">&gt;</span> ./run_query --q=&quot;{item.q}&quot;</span>
+                                        <span className="flex gap-3 items-center"><span className="text-[#008f11]">&gt;</span> ./run_query --q="{item.q}"</span>
                                         <span className="text-lg">{expandedIndex === index ? '[-]' : '[+]'}</span>
                                     </button>
                                     {expandedIndex === index && (
@@ -94,7 +145,56 @@ export default function HackerFaqPage() {
                     </div>
                 )}
 
-                <div className="mt-20 border-t border-[#008f11] pt-5 text-center text-[#008f11] text-sm">
+                <div className="mt-20 border border-[#00ff41] bg-[#050505] p-8 shadow-[0_0_20px_rgba(0,255,65,0.1)] relative">
+                    <div className="absolute top-0 right-0 w-4 h-4 border-t-2 border-r-2 border-[#00ff41]"></div>
+                    <div className="absolute bottom-0 left-0 w-4 h-4 border-b-2 border-l-2 border-[#00ff41]"></div>
+                    
+                    <h2 className="text-2xl font-bold mb-2 border-b border-[#008f11] pb-2 inline-block">DIRECT_COMMUNICATION_PROTOCOL</h2>
+                    <p className="text-sm text-[#008f11] mb-6">&gt; Secure channel to the Admin. Attachments max 4MB.</p>
+
+                    <form onSubmit={handleSendMail} className="flex flex-col gap-5 text-sm">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                            <div>
+                                <label className="block text-[#008f11] mb-1 font-bold">&gt; TARGET_EMAIL:</label>
+                                <input type="email" name="email" required placeholder="your.email@domain.com" className="w-full bg-black border border-[#333] p-3 text-[#00ff41] focus:border-[#00ff41] outline-none transition" />
+                            </div>
+                            <div>
+                                <label className="block text-[#008f11] mb-1 font-bold">&gt; SUBJECT:</label>
+                                <input type="text" name="subject" required placeholder="Reason for contact" className="w-full bg-black border border-[#333] p-3 text-[#00ff41] focus:border-[#00ff41] outline-none transition" />
+                            </div>
+                        </div>
+
+                        <div>
+                            <label className="block text-[#008f11] mb-1 font-bold">&gt; PAYLOAD (Message):</label>
+                            <textarea name="message" required rows={5} placeholder="Enter your message here..." className="w-full bg-black border border-[#333] p-3 text-[#00ff41] focus:border-[#00ff41] outline-none transition resize-y"></textarea>
+                        </div>
+
+                        <div>
+                            <label className="block text-[#008f11] mb-1 font-bold">&gt; ATTACH_FILE (Optional):</label>
+                            <input type="file" name="file" className="w-full text-gray-500 file:mr-4 file:py-2 file:px-4 file:border file:border-[#00ff41] file:bg-black file:text-[#00ff41] hover:file:bg-[#00ff41] hover:file:text-black cursor-pointer" />
+                        </div>
+
+                        <div className="flex justify-center my-2">
+                            <ReCAPTCHA
+                                ref={recaptchaRef}
+                                sitekey={process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY || ""}
+                                theme="dark"
+                            />
+                        </div>
+
+                        {sendMsg.text && (
+                            <div className={`p-3 font-bold border-l-4 ${sendMsg.type === 'error' ? 'text-red-500 border-red-500 bg-red-900/20' : 'text-[#00ff41] border-[#00ff41] bg-[#00ff41]/10'}`}>
+                                {sendMsg.text}
+                            </div>
+                        )}
+
+                        <button type="submit" disabled={isSending} className={`mt-2 py-3 font-bold text-lg border transition-all ${isSending ? 'bg-[#333] text-gray-500 border-[#333]' : 'bg-black text-[#00ff41] border-[#00ff41] hover:bg-[#00ff41] hover:text-black shadow-[0_0_15px_rgba(0,255,65,0.2)]'}`}>
+                            {isSending ? '[ TRANSMITTING... ]' : '[ EXECUTE_SEND ]'}
+                        </button>
+                    </form>
+                </div>
+
+                <div className="mt-10 pt-5 text-center text-[#008f11] text-sm">
                     root@system:~# exit_
                 </div>
             </div>

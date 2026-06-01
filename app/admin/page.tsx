@@ -4,47 +4,29 @@ import { useState, useEffect } from "react";
 import { checkAdmin, createPost, deletePost, getAllPosts, updatePost, getSectionContent, saveSectionContent } from "@/lib/actions";
 import MatrixRain from "@/components/MatrixRain";
 
-// --- TYPES (Định nghĩa chặt chẽ để fix lỗi Build) ---
-interface Post { id: string; title: string; tag: string; language: string; content: string; images: string; }
+interface Post { id: string; titleVi: string; titleEn: string; titleJp: string; contentVi: string; contentEn: string; contentJp: string; tag: string; images: string; }
 interface BoxItem { label: string; value: string; }
 interface SectionBox { id: string; title: string; items: BoxItem[]; }
 interface SectionData { contentEn: string; contentVi: string; contentJp: string; }
-
 interface HeroData { fullName: string; nickName1: string; nickName2: string; avatarUrl: string; greeting: string; description: string; typewriter: string; }
 interface ConfigData { resumeUrl: string; isOpenForWork: boolean; }
 interface ExpItem { id: string; time: string; role: string; details: string[]; }
 interface ExpGroup { id: string; title: string; items: ExpItem[]; }
 interface FaqItem { q: string; a: string; }
+interface AiProfile { roleName: string; tone: string; customStory: string; systemPromptOverride: string; }
+interface AiConfigData { hacker: AiProfile; sakura: AiProfile; }
 
-// AI Config Type (Dual Profile + Override)
-interface AiProfile {
-    roleName: string;
-    tone: string;
-    customStory: string;
-    systemPromptOverride: string;
-}
-
-interface AiConfigData {
-    hacker: AiProfile;
-    sakura: AiProfile;
-}
-
-// --- CONSTANTS ---
 const DEFAULT_HERO: HeroData = { fullName: "Vũ Trí Dũng", nickName1: "David Miller", nickName2: "Akina Aoi", avatarUrl: "", greeting: "Hi, I am", description: "", typewriter: '["Developer", "Student"]' };
-
 const DEFAULT_AI_CONFIG: AiConfigData = { 
     hacker: { roleName: "System Administrator", tone: "Logical, Cool, Concise", customStory: "", systemPromptOverride: "" },
     sakura: { roleName: "Sakura Assistant", tone: "Friendly, Cute, Helpful", customStory: "", systemPromptOverride: "" }
 };
 
-// --- STYLES HELPER (HACKER STYLE) ---
 const s = { 
     label: {color:'#00ff41', fontSize:'0.75rem', fontWeight:'bold', display:'block', marginBottom:'4px', fontFamily: "'VT323', monospace", letterSpacing: '1px'}, 
     input: {width:'100%', background:'black', border:'1px solid #333', color:'white', padding:'8px', outline:'none', fontFamily:'monospace', transition: 'border 0.3s'},
     card: {background: 'rgba(5, 5, 5, 0.95)', border: '1px solid #00ff41', padding: '20px', marginBottom: '20px', boxShadow: '0 0 10px rgba(0, 255, 65, 0.1)'}
 };
-
-// --- SUB-COMPONENTS EDITORS (FIXED TYPES) ---
 
 const BoxEditor = ({ lang, data, onUpdate }: { lang: string, data: SectionBox[], onUpdate: (d: SectionBox[]) => void }) => {
     const addBox = () => onUpdate([...data, { id: Date.now().toString(), title: "New Group", items: [] }]);
@@ -103,12 +85,7 @@ const FaqEditor = ({ lang, data, onUpdate }: { lang: string, data: FaqItem[], on
     );
 };
 
-// [TYPE FIXED] HeroEditor với định nghĩa kiểu cho onUpdate
-const HeroEditor = ({ lang, data, onUpdate }: { 
-    lang: string; 
-    data: HeroData; 
-    onUpdate: (field: keyof HeroData, val: string) => void 
-}) => (
+const HeroEditor = ({ lang, data, onUpdate }: { lang: string; data: HeroData; onUpdate: (field: keyof HeroData, val: string) => void }) => (
     <div style={s.card}>
         <h3 className="text-[#00ff41] font-bold mb-4 uppercase border-b border-[#333]">HERO ({lang})</h3>
         <div className="space-y-3">
@@ -122,61 +99,34 @@ const HeroEditor = ({ lang, data, onUpdate }: {
     </div>
 );
 
-// --- [MỚI] AI CONFIG EDITOR (HACKER STYLE + DUAL CORE + DEFENSIVE) ---
 const AiConfigEditor = ({ data, onUpdate }: { data: AiConfigData, onUpdate: (theme: 'hacker'|'sakura', f: keyof AiProfile, v: string) => void }) => (
     <div style={{...s.card, border: '1px solid #00ff41', boxShadow: '0 0 20px rgba(0,255,65,0.2)'}}>
         <div className="flex items-center gap-3 mb-6 border-b border-[#00ff41] pb-2">
             <span className="text-3xl text-[#00ff41]">🧠</span>
             <h3 className="text-2xl text-[#00ff41] font-bold tracking-widest font-mono">NEURAL_NET_CONFIG [DUAL_CORE]</h3>
         </div>
-        
         <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
-            {/* CỘT HACKER */}
             <div className="border-r border-[#333] pr-5">
                 <h4 className="text-[#00ff41] text-xl font-bold mb-4 border-b border-[#00ff41] inline-block font-mono">[ HACKER_PROTOCOL ]</h4>
                 <div className="space-y-4">
-                    <div>
-                        <label style={s.label}>&gt; ROLE_NAME</label>
-                        <input value={data?.hacker?.roleName || ''} onChange={e => onUpdate('hacker', 'roleName', e.target.value)} style={s.input} placeholder="e.g. Cyber Security AI" />
-                    </div>
-                    <div>
-                        <label style={s.label}>&gt; TONE_MODULATION</label>
-                        <input value={data?.hacker?.tone || ''} onChange={e => onUpdate('hacker', 'tone', e.target.value)} style={s.input} placeholder="e.g. Cold, Logical" />
-                    </div>
-                    <div>
-                        <label style={s.label}>&gt; ENCRYPTED_DATA (Secret)</label>
-                        <textarea value={data?.hacker?.customStory || ''} onChange={e => onUpdate('hacker', 'customStory', e.target.value)} style={{...s.input, height:'80px', color:'#00ff41'}} placeholder="Secret info..." />
-                    </div>
-                    
-                    {/* Override Hacker */}
+                    <div><label style={s.label}>&gt; ROLE_NAME</label><input value={data?.hacker?.roleName || ''} onChange={e => onUpdate('hacker', 'roleName', e.target.value)} style={s.input} /></div>
+                    <div><label style={s.label}>&gt; TONE_MODULATION</label><input value={data?.hacker?.tone || ''} onChange={e => onUpdate('hacker', 'tone', e.target.value)} style={s.input} /></div>
+                    <div><label style={s.label}>&gt; ENCRYPTED_DATA (Secret)</label><textarea value={data?.hacker?.customStory || ''} onChange={e => onUpdate('hacker', 'customStory', e.target.value)} style={{...s.input, height:'80px', color:'#00ff41'}} /></div>
                     <div className="pt-2 border-t border-[#333] mt-2">
                         <label style={{...s.label, color:'yellow'}}>&gt; SYSTEM_OVERRIDE ⚠</label>
-                        <textarea value={data?.hacker?.systemPromptOverride || ''} onChange={e => onUpdate('hacker', 'systemPromptOverride', e.target.value)} style={{...s.input, height:'60px', color:'yellow', border:'1px dashed yellow'}} placeholder="FORCE_COMMAND..." />
+                        <textarea value={data?.hacker?.systemPromptOverride || ''} onChange={e => onUpdate('hacker', 'systemPromptOverride', e.target.value)} style={{...s.input, height:'60px', color:'yellow', border:'1px dashed yellow'}} />
                     </div>
                 </div>
             </div>
-
-            {/* CỘT SAKURA */}
             <div className="pl-2">
                 <h4 className="text-[#ff69b4] text-xl font-bold mb-4 border-b border-[#ff69b4] inline-block font-mono">✿ SAKURA_MODE ✿</h4>
                 <div className="space-y-4">
-                    <div>
-                        <label style={{...s.label, color:'#ff69b4'}}>&gt; ROLE_NAME</label>
-                        <input value={data?.sakura?.roleName || ''} onChange={e => onUpdate('sakura', 'roleName', e.target.value)} style={{...s.input, border:'1px solid #ff69b4', color:'#ffc1e3'}} placeholder="e.g. Sakura Assistant" />
-                    </div>
-                    <div>
-                        <label style={{...s.label, color:'#ff69b4'}}>&gt; TONE_MODULATION</label>
-                        <input value={data?.sakura?.tone || ''} onChange={e => onUpdate('sakura', 'tone', e.target.value)} style={{...s.input, border:'1px solid #ff69b4', color:'#ffc1e3'}} placeholder="e.g. Cute, Friendly" />
-                    </div>
-                    <div>
-                        <label style={{...s.label, color:'#ff69b4'}}>&gt; ENCRYPTED_DATA (Secret)</label>
-                        <textarea value={data?.sakura?.customStory || ''} onChange={e => onUpdate('sakura', 'customStory', e.target.value)} style={{...s.input, height:'80px', border:'1px solid #ff69b4', color:'#ffc1e3'}} placeholder="Secret info..." />
-                    </div>
-                    
-                    {/* Override Sakura */}
+                    <div><label style={{...s.label, color:'#ff69b4'}}>&gt; ROLE_NAME</label><input value={data?.sakura?.roleName || ''} onChange={e => onUpdate('sakura', 'roleName', e.target.value)} style={{...s.input, border:'1px solid #ff69b4', color:'#ffc1e3'}} /></div>
+                    <div><label style={{...s.label, color:'#ff69b4'}}>&gt; TONE_MODULATION</label><input value={data?.sakura?.tone || ''} onChange={e => onUpdate('sakura', 'tone', e.target.value)} style={{...s.input, border:'1px solid #ff69b4', color:'#ffc1e3'}} /></div>
+                    <div><label style={{...s.label, color:'#ff69b4'}}>&gt; ENCRYPTED_DATA (Secret)</label><textarea value={data?.sakura?.customStory || ''} onChange={e => onUpdate('sakura', 'customStory', e.target.value)} style={{...s.input, height:'80px', border:'1px solid #ff69b4', color:'#ffc1e3'}} /></div>
                     <div className="pt-2 border-t border-[#ff69b4] mt-2">
                         <label style={{...s.label, color:'#ff69b4'}}>&gt; SYSTEM_OVERRIDE ⚠</label>
-                        <textarea value={data?.sakura?.systemPromptOverride || ''} onChange={e => onUpdate('sakura', 'systemPromptOverride', e.target.value)} style={{...s.input, height:'60px', color:'#ff69b4', border:'1px dashed #ff69b4'}} placeholder="FORCE_COMMAND..." />
+                        <textarea value={data?.sakura?.systemPromptOverride || ''} onChange={e => onUpdate('sakura', 'systemPromptOverride', e.target.value)} style={{...s.input, height:'60px', color:'#ff69b4', border:'1px dashed #ff69b4'}} />
                     </div>
                 </div>
             </div>
@@ -188,29 +138,24 @@ export default function AdminPage() {
   const [isAuth, setIsAuth] = useState(false);
   const [activeTab, setActiveTab] = useState<'blog' | 'content'>('blog');
 
-  // BLOG STATES
   const [posts, setPosts] = useState<Post[]>([]);
   const [editingPost, setEditingPost] = useState<Post | null>(null);
   const [tag, setTag] = useState("my_confessions");
   const [images, setImages] = useState<string[]>([]);
 
-  // SECTION STATES
   const [sectionKey, setSectionKey] = useState("about");
   const [msg, setMsg] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   
-  // Data States
   const [secEn, setSecEn] = useState(""); const [secVi, setSecVi] = useState(""); const [secJp, setSecJp] = useState("");
   const [boxesEn, setBoxesEn] = useState<SectionBox[]>([]); const [boxesVi, setBoxesVi] = useState<SectionBox[]>([]); const [boxesJp, setBoxesJp] = useState<SectionBox[]>([]);
   const [heroEn, setHeroEn] = useState<HeroData>(DEFAULT_HERO); const [heroVi, setHeroVi] = useState<HeroData>(DEFAULT_HERO); const [heroJp, setHeroJp] = useState<HeroData>(DEFAULT_HERO);
   const [config, setConfig] = useState<ConfigData>({ resumeUrl: "", isOpenForWork: true });
   const [expEn, setExpEn] = useState<ExpGroup[]>([]); const [expVi, setExpVi] = useState<ExpGroup[]>([]); const [expJp, setExpJp] = useState<ExpGroup[]>([]);
   const [faqEn, setFaqEn] = useState<FaqItem[]>([]); const [faqVi, setFaqVi] = useState<FaqItem[]>([]); const [faqJp, setFaqJp] = useState<FaqItem[]>([]);
-  
-  // AI Config State (Khởi tạo default để tránh lỗi undefined)
   const [aiConfig, setAiConfig] = useState<AiConfigData>(DEFAULT_AI_CONFIG);
 
-  const isBoxSection = ['profile', 'contact'].includes(sectionKey);
+  const isBoxSection = ['profile', 'contact', 'skills'].includes(sectionKey);
   const isExpSection = sectionKey === 'experience';
   const isHeroSection = sectionKey === 'hero';
   const isConfigSection = sectionKey === 'global_config';
@@ -219,7 +164,6 @@ export default function AdminPage() {
 
   useEffect(() => { getAllPosts().then((data) => setPosts(data as unknown as Post[])); }, []);
 
-  // LOAD DATA
   useEffect(() => {
     if (activeTab === 'content') {
         const fetchSection = async () => {
@@ -234,13 +178,9 @@ export default function AdminPage() {
                     else if (isConfigSection) { try { const parsed = JSON.parse(typedData.contentEn); setConfig({ resumeUrl: parsed.resumeUrl || "", isOpenForWork: parsed.isOpenForWork ?? true }); } catch { setConfig({ resumeUrl: "", isOpenForWork: true }); } }
                     else if (isFaqSection) { try { setFaqEn(JSON.parse(typedData.contentEn)); } catch { setFaqEn([]); } try { setFaqVi(JSON.parse(typedData.contentVi)); } catch { setFaqVi([]); } try { setFaqJp(JSON.parse(typedData.contentJp)); } catch { setFaqJp([]); } }
                     else if (isAiConfigSection) { 
-                        // Logic an toàn để load AI Config cũ
                         try { 
                             const parsed = JSON.parse(typedData.contentEn);
-                            setAiConfig({
-                                hacker: parsed.hacker || DEFAULT_AI_CONFIG.hacker,
-                                sakura: parsed.sakura || DEFAULT_AI_CONFIG.sakura
-                            }); 
+                            setAiConfig({ hacker: parsed.hacker || DEFAULT_AI_CONFIG.hacker, sakura: parsed.sakura || DEFAULT_AI_CONFIG.sakura }); 
                         } catch { setAiConfig(DEFAULT_AI_CONFIG); } 
                     }
                     else { setSecEn(typedData.contentEn || ""); setSecVi(typedData.contentVi || ""); setSecJp(typedData.contentJp || ""); }
@@ -255,6 +195,7 @@ export default function AdminPage() {
   }, [sectionKey, activeTab, isBoxSection, isHeroSection, isConfigSection, isExpSection, isFaqSection, isAiConfigSection]);
 
   async function handleLogin(formData: FormData) { const res = await checkAdmin(formData); if (res.success) setIsAuth(true); else alert("ACCESS DENIED"); }
+  
   const addLinkField = () => setImages([...images, ""]);
   const removeLinkField = (index: number) => { const newImg = [...images]; newImg.splice(index, 1); setImages(newImg); };
   const updateLinkField = (index: number, val: string) => { const newImg = [...images]; newImg[index] = val; setImages(newImg); };
@@ -264,15 +205,15 @@ export default function AdminPage() {
       if (editingPost) await updatePost(formData); else await createPost(formData);
       setEditingPost(null); setImages([]); setPosts(await getAllPosts() as unknown as Post[]); alert("DATABASE_UPDATED");
   }
+
   function startEdit(post: Post) { setEditingPost(post); setTag(post.tag); try { setImages(JSON.parse(post.images)); } catch { setImages([]); } window.scrollTo({ top: 0, behavior: 'smooth' }); }
   async function handleDelete(id: string) { if(!confirm("CONFIRM_DELETE?")) return; await deletePost(id); setPosts(await getAllPosts() as unknown as Post[]); }
 
-  // [UPDATED] Typed updateHero
   const updateHero = (lang: 'en'|'vi'|'jp', field: keyof HeroData, val: string) => { 
       const setter = lang === 'en' ? setHeroEn : (lang === 'vi' ? setHeroVi : setHeroJp);
       setter(prev => ({ ...prev, [field]: val }));
   };
-
+  
   const updateAiConfig = (theme: 'hacker'|'sakura', field: keyof AiProfile, val: string) => { 
       setAiConfig(prev => ({ ...prev, [theme]: { ...prev[theme], [field]: val } })); 
   };
@@ -286,6 +227,7 @@ export default function AdminPage() {
     else if (isFaqSection) { formData.set("contentEn", JSON.stringify(faqEn)); formData.set("contentVi", JSON.stringify(faqVi)); formData.set("contentJp", JSON.stringify(faqJp)); } 
     else if (isAiConfigSection) { formData.set("contentEn", JSON.stringify(aiConfig)); formData.set("contentVi", ""); formData.set("contentJp", ""); }
     else { formData.set("contentEn", secEn); formData.set("contentVi", secVi); formData.set("contentJp", secJp); }
+    
     const res = await saveSectionContent(formData); setIsSaving(false); if (res.success) { setMsg("✅ UPLOAD_COMPLETE"); setTimeout(() => setMsg(""), 3000); } else setMsg("❌ UPLOAD_FAIL");
   }
 
@@ -322,18 +264,39 @@ export default function AdminPage() {
                     <h2 className="text-2xl mb-5 border-b border-[#00ff41] pb-2 text-[#00ff41]">{editingPost ? ">> MODIFY_ENTRY" : ">> NEW_ENTRY"}</h2>
                     <form action={handleBlogSubmit} className="flex flex-col gap-4">
                         {editingPost && <input type="hidden" name="id" value={editingPost.id} />}
-                        <input name="title" placeholder="Title" defaultValue={editingPost?.title} required className="bg-[#111] border border-[#333] p-3 text-white focus:border-[#00ff41] outline-none" />
-                        <div className="flex gap-2">
-                            <select name="tag" value={tag} onChange={e=>setTag(e.target.value)} className="bg-[#111] border border-[#333] p-2 text-white flex-1 focus:border-[#00ff41]"><option value="my_confessions">My Confessions</option><option value="uni_projects">University Projects</option><option value="personal_projects">Personal Projects</option><option value="achievements">Achievements</option><option value="it_events">IT Events</option><option value="lang_certs">Language Certs</option><option value="tech_certs">Tech Certs</option><option value="other_certs">Other Certs</option></select>
-                            <select name="language" defaultValue={editingPost?.language||"vi"} className="bg-[#111] border border-[#333] p-2 text-white w-32 focus:border-[#00ff41]"><option value="vi">VI</option><option value="en">EN</option><option value="jp">JP</option></select>
+                        
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                            <div><label className="text-[#00ff41] text-xs">TITLE (VI)</label><input name="titleVi" defaultValue={editingPost?.titleVi} required className="w-full bg-[#111] border border-[#333] p-2 text-white focus:border-[#00ff41] outline-none" /></div>
+                            <div><label className="text-[#00ff41] text-xs">TITLE (EN)</label><input name="titleEn" defaultValue={editingPost?.titleEn} required className="w-full bg-[#111] border border-[#333] p-2 text-white focus:border-[#00ff41] outline-none" /></div>
+                            <div><label className="text-[#00ff41] text-xs">TITLE (JP)</label><input name="titleJp" defaultValue={editingPost?.titleJp} required className="w-full bg-[#111] border border-[#333] p-2 text-white focus:border-[#00ff41] outline-none" /></div>
                         </div>
-                        <textarea name="content" placeholder="Markdown Content..." defaultValue={editingPost?.content} rows={10} required className="bg-[#111] border border-[#333] p-3 text-white text-sm focus:border-[#00ff41] outline-none font-mono" />
+
+                        <div><label className="text-[#00ff41] text-xs">TAG</label>
+                            <select name="tag" value={tag} onChange={e=>setTag(e.target.value)} className="w-full bg-[#111] border border-[#333] p-2 text-white focus:border-[#00ff41] outline-none">
+                                <option value="my_confessions">My Confessions</option>
+                                <option value="uni_projects">University Projects</option>
+                                <option value="personal_projects">Personal Projects</option>
+                                <option value="achievements">Achievements</option>
+                                <option value="it_events">IT Events</option>
+                                <option value="other_events">Other Events</option>
+                                <option value="lang_certs">Language Certs</option>
+                                <option value="tech_certs">Tech Certs</option>
+                                <option value="other_certs">Other Certs</option>
+                            </select>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                            <div><label className="text-[#00ff41] text-xs">CONTENT (VI)</label><textarea name="contentVi" defaultValue={editingPost?.contentVi} rows={8} required className="w-full bg-[#111] border border-[#333] p-2 text-white text-xs focus:border-[#00ff41] outline-none font-mono" /></div>
+                            <div><label className="text-[#00ff41] text-xs">CONTENT (EN)</label><textarea name="contentEn" defaultValue={editingPost?.contentEn} rows={8} required className="w-full bg-[#111] border border-[#333] p-2 text-white text-xs focus:border-[#00ff41] outline-none font-mono" /></div>
+                            <div><label className="text-[#00ff41] text-xs">CONTENT (JP)</label><textarea name="contentJp" defaultValue={editingPost?.contentJp} rows={8} required className="w-full bg-[#111] border border-[#333] p-2 text-white text-xs focus:border-[#00ff41] outline-none font-mono" /></div>
+                        </div>
+
                         <div className="border border-[#333] p-3 bg-black/50"><label className="text-sm block mb-2 text-[#00ff41]">IMAGE_LINKS</label>{images.map((l,i)=>(<div key={i} className="flex gap-2 mb-2"><input value={l} onChange={e=>updateLinkField(i,e.target.value)} className="flex-1 bg-[#111] border border-[#333] p-1 text-xs text-white"/><button type="button" onClick={()=>removeLinkField(i)} className="text-red-500 px-2 font-bold">X</button></div>))}<button type="button" onClick={addLinkField} className="text-xs border border-[#00ff41] text-[#00ff41] px-2 py-1 hover:bg-[#00ff41] hover:text-black transition">+ ADD LINK</button></div>
                         <div className="flex gap-2"><button className="flex-1 bg-[#00ff41] text-black font-bold py-3 hover:bg-white transition">EXECUTE</button>{editingPost && <button type="button" onClick={()=>{setEditingPost(null);setImages([])}} className="bg-gray-800 px-4 text-white hover:bg-gray-700">ABORT</button>}</div>
                     </form>
                 </div>
                 <div className="flex flex-col gap-4">
-                    {posts.map(post => (<div key={post.id} className="bg-[#0a0a0a]/90 border border-[#333] p-4 flex justify-between items-center hover:border-[#00ff41] transition group"><div><h3 className="font-bold text-white group-hover:text-[#00ff41]">{post.title}</h3><p className="text-xs text-gray-500">[{post.tag}] - {post.language}</p></div><div className="flex gap-2"><button onClick={()=>startEdit(post)} className="text-yellow-500 text-xs border border-yellow-500 px-2 py-1 hover:bg-yellow-500 hover:text-black">EDIT</button><button onClick={()=>handleDelete(post.id)} className="text-red-500 text-xs border border-red-500 px-2 py-1 hover:bg-red-500 hover:text-black">DEL</button></div></div>))}
+                    {posts.map(post => (<div key={post.id} className="bg-[#0a0a0a]/90 border border-[#333] p-4 flex justify-between items-center hover:border-[#00ff41] transition group"><div><h3 className="font-bold text-white group-hover:text-[#00ff41]">{post.titleVi} | {post.titleEn}</h3><p className="text-xs text-gray-500">[{post.tag}]</p></div><div className="flex gap-2"><button onClick={()=>startEdit(post)} className="text-yellow-500 text-xs border border-yellow-500 px-2 py-1 hover:bg-yellow-500 hover:text-black">EDIT</button><button onClick={()=>handleDelete(post.id)} className="text-red-500 text-xs border border-red-500 px-2 py-1 hover:bg-red-500 hover:text-black">DEL</button></div></div>))}
                 </div>
             </div>
         )}
