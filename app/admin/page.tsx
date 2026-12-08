@@ -15,7 +15,10 @@ import {
   getSectionContent,
   saveSectionContent,
   getAnalyticsData,
+  getGuestbookEntries,
+  deleteGuestbookEntry,
 } from "@/lib/actions";
+import { formatDateStable, formatDateTimeStable } from "@/lib/format";
 import { parseJsonArray, parseJsonObject } from "@/lib/validation";
 import "@uiw/react-md-editor/markdown-editor.css";
 import "@uiw/react-markdown-preview/markdown.css";
@@ -99,6 +102,16 @@ interface ChatLog {
   message: string;
   response: string;
   createdAt: Date | string;
+}
+
+interface GuestbookEntry {
+  id: string;
+  name: string;
+  message: string;
+  icon: string;
+  row: number;
+  col: number;
+  createdAt: string;
 }
 
 interface StatusBanner {
@@ -896,9 +909,9 @@ export default function AdminPage() {
   const [isAuth, setIsAuth] = useState(false);
   const [authError, setAuthError] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const [activeTab, setActiveTab] = useState<"blog" | "content" | "analytics">(
-    "blog"
-  );
+  const [activeTab, setActiveTab] = useState<
+    "blog" | "content" | "guestbook" | "analytics"
+  >("blog");
 
   // BLOG STATES (fully controlled)
   const [posts, setPosts] = useState<Post[]>([]);
@@ -947,6 +960,14 @@ export default function AdminPage() {
   const [langCount, setLangCount] = useState<Record<string, number>>({});
   const [chatLogs, setChatLogs] = useState<ChatLog[]>([]);
   const [analyticsError, setAnalyticsError] = useState("");
+
+  // GUESTBOOK MODERATION STATES
+  const [guestbookEntries, setGuestbookEntries] = useState<GuestbookEntry[]>(
+    []
+  );
+  const [guestbookBanner, setGuestbookBanner] = useState<StatusBanner | null>(
+    null
+  );
 
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -1014,6 +1035,18 @@ export default function AdminPage() {
       setTotalVisits(data.totalVisits);
       setLangCount(data.langCount);
       setChatLogs(data.chatLogs);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuth, activeTab]);
+
+  // Load guestbook entries for moderation tab.
+  useEffect(() => {
+    if (!isAuth || activeTab !== "guestbook") return;
+    let cancelled = false;
+    getGuestbookEntries().then((rows) => {
+      if (!cancelled) setGuestbookEntries(rows);
     });
     return () => {
       cancelled = true;
@@ -1161,6 +1194,7 @@ export default function AdminPage() {
     await logoutAdmin();
     setIsAuth(false);
     setPosts([]);
+    setGuestbookEntries([]);
     setChatLogs([]);
     setTotalVisits(0);
     setLangCount({});
@@ -1349,6 +1383,25 @@ export default function AdminPage() {
     }
   }
 
+  async function handleDeleteGuestbook(id: string) {
+    if (!confirm("Delete this guestbook message permanently?")) return;
+    const res = await deleteGuestbookEntry(id);
+    if (!res.success) {
+      if (res.error === "Unauthorized.") {
+        setIsAuth(false);
+        setAuthError("Session expired. Please log in again.");
+        return;
+      }
+      setGuestbookBanner({
+        text: `[ERROR]: ${res.error || "DELETE_FAILED"}`,
+        type: "error",
+      });
+      return;
+    }
+    setGuestbookEntries((prev) => prev.filter((item) => item.id !== id));
+    setGuestbookBanner({ text: "[OK]: GUESTBOOK_ENTRY_DELETED", type: "success" });
+  }
+
   async function refreshAnalytics() {
     const data = await getAnalyticsData();
     if (!data.success) {
@@ -1520,6 +1573,21 @@ export default function AdminPage() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("guestbook")}
+            style={{
+              ...s.navBtn,
+              background:
+                activeTab === "guestbook"
+                  ? "#00ff41"
+                  : "rgba(0, 255, 65, 0.05)",
+              color: activeTab === "guestbook" ? "#000" : "#00ff41",
+              border: "1px solid #00ff41",
+            }}
+          >
+            &gt; GUESTBOOK
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("analytics")}
             style={{
               ...s.navBtn,
@@ -1591,7 +1659,7 @@ export default function AdminPage() {
                     <input
                       value={titleVi}
                       onChange={(e) => setTitleVi(e.target.value)}
-                      required
+                      placeholder="At least 1 language required"
                       style={s.input}
                     />
                   </div>
@@ -1600,7 +1668,7 @@ export default function AdminPage() {
                     <input
                       value={titleEn}
                       onChange={(e) => setTitleEn(e.target.value)}
-                      required
+                      placeholder="At least 1 language required"
                       style={s.input}
                     />
                   </div>
@@ -1609,7 +1677,7 @@ export default function AdminPage() {
                     <input
                       value={titleJp}
                       onChange={(e) => setTitleJp(e.target.value)}
-                      required
+                      placeholder="At least 1 language required"
                       style={s.input}
                     />
                   </div>
@@ -1775,7 +1843,7 @@ export default function AdminPage() {
                         marginLeft: "10px",
                       }}
                     >
-                      {new Date(post.createdAt).toLocaleDateString()}
+                      {formatDateStable(post.createdAt, "vi")}
                     </span>
                   </div>
                   <div style={{ display: "flex", gap: "10px" }}>
@@ -1994,6 +2062,106 @@ export default function AdminPage() {
           </div>
         )}
 
+        {/* --- GUESTBOOK MODERATION TAB --- */}
+        {activeTab === "guestbook" && (
+          <div style={{ maxWidth: "1200px", margin: "0 auto" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "20px",
+              }}
+            >
+              <h2 style={s.title}>
+                &gt; GUESTBOOK_MODERATION ({guestbookEntries.length})
+              </h2>
+              <button
+                type="button"
+                onClick={async () =>
+                  setGuestbookEntries(await getGuestbookEntries())
+                }
+                style={s.btnSecondary}
+              >
+                [ REFRESH ]
+              </button>
+            </div>
+            <p style={{ color: "#888", marginBottom: "18px" }}>
+              Shared with Sakura Mode Ema Board. Deleting an entry removes it on
+              both sites.
+            </p>
+
+            {guestbookBanner && (
+              <div style={bannerStyle(guestbookBanner.type)}>
+                {guestbookBanner.text}
+              </div>
+            )}
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              {guestbookEntries.length === 0 ? (
+                <div style={{ ...s.card, color: "#888", textAlign: "center" }}>
+                  No guestbook entries found.
+                </div>
+              ) : (
+                guestbookEntries.map((entry) => (
+                  <div
+                    key={entry.id}
+                    style={{
+                      background: "rgba(10, 15, 10, 0.96)",
+                      padding: "16px 20px",
+                      borderRadius: "6px",
+                      border: "1px solid #008f11",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "16px",
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <div style={{ flex: 1, minWidth: "240px" }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "10px",
+                          marginBottom: "6px",
+                        }}
+                      >
+                        <span style={{ fontSize: "1.4rem" }}>{entry.icon}</span>
+                        <strong style={{ color: "#00ff41", fontSize: "1.15rem" }}>
+                          {entry.name}
+                        </strong>
+                        <span style={{ color: "#888", fontSize: "0.85rem" }}>
+                          {`[${entry.row + 1},${entry.col + 1}] · ${formatDateTimeStable(
+                            entry.createdAt
+                          )}`}
+                        </span>
+                      </div>
+                      <p
+                        style={{
+                          margin: 0,
+                          color: "#e0e0e0",
+                          whiteSpace: "pre-wrap",
+                          wordBreak: "break-word",
+                        }}
+                      >
+                        {entry.message}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteGuestbook(entry.id)}
+                      style={{ ...s.btnDelete, padding: "8px 16px" }}
+                    >
+                      DEL
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
         {/* --- ANALYTICS TAB --- */}
         {activeTab === "analytics" && (
           <div style={{ maxWidth: "1200px", margin: "0 auto" }}>
@@ -2136,7 +2304,7 @@ export default function AdminPage() {
                           {log.mode}
                         </span>
                         <span style={{ color: "#888" }}>
-                          {new Date(log.createdAt).toLocaleString()}
+                          {formatDateTimeStable(log.createdAt)}
                         </span>
                       </div>
 
