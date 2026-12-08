@@ -9,8 +9,10 @@ datasource db {
 }
 
 model Post {
+  // Giữ nguyên uuid() của cấu trúc cũ để không bị lỗi ID
   id        String   @id @default(uuid()) 
   
+  // Ánh xạ (Map) dữ liệu cột cũ sang trường mới
   titleVi   String   @map("title")
   titleEn   String   @default("")
   titleJp   String   @default("")
@@ -31,4 +33,19 @@ model PageSection {
   contentVi   String   @db.Text
   contentJp   String   @db.Text
   updatedAt   DateTime @updatedAt
+}
+
+model Visit {
+  id        String   @id @default(uuid())
+  lang      String   // 'vi', 'en', 'jp'
+  userAgent String?
+  createdAt DateTime @default(now())
+}
+
+model ChatLog {
+  id        String   @id @default(uuid())
+  mode      String   // 'hacker' hoặc 'sakura'
+  message   String   @db.Text
+  response  String   @db.Text
+  createdAt DateTime @default(now())
 }
