@@ -173,3 +173,29 @@ export async function requireAdmin(): Promise<void> {
     throw new Error("UNAUTHORIZED");
   }
 }
+
+/**
+ * Authorizes admin REST API calls via either:
+ * 1. An authenticated HttpOnly admin session cookie, OR
+ * 2. A strong `Authorization: Bearer <API_ADMIN_TOKEN>` header (>= 32 chars)
+ *    for external/mobile admin clients (parity with sakura-portfolio).
+ */
+export async function isAuthorizedAdminApiRequest(
+  req: Request
+): Promise<boolean> {
+  if (await isAdminAuthenticated()) return true;
+
+  const expectedToken = process.env.API_ADMIN_TOKEN?.trim();
+  if (!expectedToken || expectedToken.length < MIN_SECRET_LENGTH) {
+    return false;
+  }
+
+  const authHeader = req.headers.get("authorization");
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return false;
+  }
+  const providedToken = authHeader.slice(7).trim();
+  if (!providedToken) return false;
+
+  return sha256Equal(providedToken, expectedToken);
+}

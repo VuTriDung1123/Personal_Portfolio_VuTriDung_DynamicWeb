@@ -14,6 +14,8 @@ import { checkRateLimit, getClientIp } from "./rate-limit";
 import {
   ALLOWED_TAGS,
   PUBLIC_SECTION_KEYS,
+  guestbookEntrySchema,
+  isAdminOnlySectionKey,
   isPublicSectionKey,
   loginSchema,
   postIdSchema,
@@ -28,27 +30,50 @@ function getFormString(formData: FormData, key: string): string {
   return typeof value === "string" ? value : "";
 }
 
-// --- 1. ADMIN AUTH ---
+function revalidateContentPaths(postId?: string) {
+  revalidatePath("/");
+  revalidatePath("/blog");
+  revalidatePath("/faq");
+  revalidatePath("/admin");
+  if (postId) {
+    revalidatePath(`/blog/${postId}`);
+  }
+}
+
+// --- 1. ADMIN AUTH (HMAC cookie + scrypt + IP & username rate limits) ---
 export async function checkAdmin(
   formData: FormData
 ): Promise<{ success: boolean; error?: string }> {
   const reqHeaders = await headers();
   const ip = getClientIp(reqHeaders);
-  const rl = checkRateLimit(`admin-login:${ip}`, 8, 15 * 60 * 1000);
-  if (!rl.allowed) {
-    return {
-      success: false,
-      error: `Too many login attempts. Retry in ${rl.retryAfterSec}s.`,
-    };
-  }
 
   const parsed = loginSchema.safeParse({
     username: getFormString(formData, "username"),
     password: getFormString(formData, "password"),
   });
 
+  const ipRl = checkRateLimit(`admin-login:ip:${ip}`, 15, 15 * 60 * 1000);
+  if (!ipRl.allowed) {
+    return {
+      success: false,
+      error: `Too many login attempts. Retry in ${ipRl.retryAfterSec}s.`,
+    };
+  }
+
   if (!parsed.success) {
     return { success: false, error: "Invalid username or password." };
+  }
+
+  const userRl = checkRateLimit(
+    `admin-login:user:${parsed.data.username.toLowerCase()}`,
+    8,
+    15 * 60 * 1000
+  );
+  if (!userRl.allowed) {
+    return {
+      success: false,
+      error: `Too many login attempts for this user. Retry in ${userRl.retryAfterSec}s.`,
+    };
   }
 
   const verified = verifyAdminCredentials(
@@ -116,9 +141,7 @@ export async function createPost(
 
   try {
     await prisma.post.create({ data: parsed.data });
-    revalidatePath("/");
-    revalidatePath("/blog");
-    revalidatePath("/admin");
+    revalidateContentPaths();
     return { success: true };
   } catch (error) {
     console.error("Create post error:", error);
@@ -163,10 +186,7 @@ export async function updatePost(
       where: { id: idResult.data },
       data: parsed.data,
     });
-    revalidatePath("/");
-    revalidatePath("/blog");
-    revalidatePath(`/blog/${idResult.data}`);
-    revalidatePath("/admin");
+    revalidateContentPaths(idResult.data);
     return { success: true };
   } catch (error) {
     console.error("Update post error:", error);
@@ -190,10 +210,7 @@ export async function deletePost(
 
   try {
     await prisma.post.delete({ where: { id: idResult.data } });
-    revalidatePath("/");
-    revalidatePath("/blog");
-    revalidatePath(`/blog/${idResult.data}`);
-    revalidatePath("/admin");
+    revalidateContentPaths(idResult.data);
     return { success: true };
   } catch (error) {
     console.error("Delete post error:", error);
@@ -206,6 +223,26 @@ export async function getAllPosts() {
     return await prisma.post.findMany({ orderBy: { createdAt: "desc" } });
   } catch (error) {
     console.error("Fetch all posts error:", error);
+    return [];
+  }
+}
+
+export async function getAllPostSummaries() {
+  try {
+    return await prisma.post.findMany({
+      select: {
+        id: true,
+        titleVi: true,
+        titleEn: true,
+        titleJp: true,
+        tag: true,
+        images: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  } catch (error) {
+    console.error("Fetch post summaries error:", error);
     return [];
   }
 }
@@ -234,7 +271,7 @@ export async function getPostById(id: string) {
   }
 }
 
-// Batched public loader for the Home page (2 queries instead of 17).
+// Batched public loader for SSR Home page (2 lightweight queries, skips Markdown bodies).
 export async function getHomePageData() {
   try {
     const [posts, sectionRows] = await Promise.all([
@@ -277,7 +314,13 @@ export async function getHomePageData() {
       };
     }
 
-    return { posts, sections };
+    return {
+      posts: posts.map((p) => ({
+        ...p,
+        createdAt: p.createdAt.toISOString(),
+      })),
+      sections,
+    };
   } catch (error) {
     console.error("Fetch home page data error:", error);
     return { posts: [], sections: {} };
@@ -287,14 +330,19 @@ export async function getHomePageData() {
 // --- 3. SECTION CONTENT MANAGER ---
 export async function getSectionContent(key: string) {
   if (typeof key !== "string" || !key.trim()) return null;
+  const cleanKey = key.trim();
 
-  if (!isPublicSectionKey(key)) {
+  if (isAdminOnlySectionKey(cleanKey)) {
     const authed = await isAdminAuthenticated();
     if (!authed) return null;
+  } else if (!isPublicSectionKey(cleanKey)) {
+    return null;
   }
 
   try {
-    return await prisma.pageSection.findUnique({ where: { sectionKey: key } });
+    return await prisma.pageSection.findUnique({
+      where: { sectionKey: cleanKey },
+    });
   } catch (error) {
     console.error("Fetch section error:", error);
     return null;
@@ -342,10 +390,7 @@ export async function saveSectionContent(
       create: { sectionKey, contentEn, contentVi, contentJp },
     });
 
-    revalidatePath("/");
-    revalidatePath("/blog");
-    revalidatePath("/faq");
-    revalidatePath("/admin");
+    revalidateContentPaths();
     return { success: true };
   } catch (error) {
     console.error("Save section error:", error);
@@ -360,10 +405,12 @@ export async function trackVisit(lang: string): Promise<void> {
 
   const reqHeaders = await headers();
   const ip = getClientIp(reqHeaders);
-  const rl = checkRateLimit(`track-visit:${ip}`, 30, 10 * 60 * 1000);
+  const rl = checkRateLimit(`track-visit:${ip}`, 30, 60 * 60 * 1000);
   if (!rl.allowed) return;
 
-  const userAgent = (reqHeaders.get("user-agent") || "").slice(0, 300);
+  const userAgent = (reqHeaders.get("user-agent") || "unknown")
+    .replace(/\0/g, "")
+    .slice(0, 300);
 
   try {
     await prisma.visit.create({
@@ -415,7 +462,7 @@ export async function getAnalyticsData(): Promise<{
       }),
     ]);
 
-    const langCount: Record<string, number> = {};
+    const langCount: Record<string, number> = { vi: 0, en: 0, jp: 0 };
     for (const row of groupedLangs) {
       langCount[row.lang] = row._count.lang;
     }
@@ -426,9 +473,94 @@ export async function getAnalyticsData(): Promise<{
     return {
       success: false,
       totalVisits: 0,
-      langCount: {},
+      langCount: { vi: 0, en: 0, jp: 0 },
       chatLogs: [],
       error: "Database error while fetching analytics.",
     };
+  }
+}
+
+// --- 5. GUESTBOOK (Shared 7x10 Board with sakura-portfolio) ---
+export async function getGuestbookEntries() {
+  try {
+    const rows = await prisma.guestbook.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 200,
+    });
+    return rows.map((r) => ({
+      ...r,
+      createdAt: r.createdAt.toISOString(),
+    }));
+  } catch (error) {
+    console.error("Guestbook fetch error:", error);
+    return [];
+  }
+}
+
+export async function addGuestbookEntry(
+  formData: FormData
+): Promise<{ success: boolean; error?: string }> {
+  const reqHeaders = await headers();
+  const ip = getClientIp(reqHeaders);
+  const rl = checkRateLimit(`guestbook:${ip}`, 5, 15 * 60 * 1000);
+  if (!rl.allowed) {
+    return {
+      success: false,
+      error: `Rate limit exceeded. Please retry in ${rl.retryAfterSec}s.`,
+    };
+  }
+
+  const parsed = guestbookEntrySchema.safeParse({
+    name: getFormString(formData, "name"),
+    message: getFormString(formData, "message"),
+    icon: getFormString(formData, "icon"),
+    row: getFormString(formData, "row") || "0",
+    col: getFormString(formData, "col") || "0",
+  });
+
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message || "Invalid guestbook entry.",
+    };
+  }
+
+  try {
+    await prisma.guestbook.create({
+      data: parsed.data,
+    });
+    revalidatePath("/");
+    revalidatePath("/guestbook");
+    revalidatePath("/admin");
+    return { success: true };
+  } catch (error) {
+    console.error("Guestbook add error:", error);
+    return { success: false, error: "Failed to save guestbook node." };
+  }
+}
+
+export async function deleteGuestbookEntry(
+  id: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    await requireAdmin();
+  } catch {
+    return { success: false, error: "Unauthorized." };
+  }
+
+  const idResult = postIdSchema.safeParse(id);
+  if (!idResult.success) {
+    return { success: false, error: "Invalid entry ID." };
+  }
+
+  try {
+    await prisma.guestbook.delete({ where: { id: idResult.data } });
+    revalidatePath("/");
+    revalidatePath("/guestbook");
+    revalidatePath("/admin");
+    return { success: true };
+  } catch (error) {
+    console.error("Guestbook delete error:", error);
+    return { success: false, error: "Failed to delete guestbook entry." };
   }
 }

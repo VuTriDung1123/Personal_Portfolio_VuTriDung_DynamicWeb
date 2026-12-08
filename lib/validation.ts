@@ -49,11 +49,57 @@ export const JSON_SECTION_KEYS = new Set<string>([
   "ai_config",
 ]);
 
-export const ALLOWED_NEXT_IMAGE_HOSTS = new Set<string>([
-  "images.unsplash.com",
-  "res.cloudinary.com",
+// Synced with sakura-portfolio
+export const DEFAULT_ALLOWED_IMAGE_HOSTS = [
   "i.imgur.com",
-]);
+  "res.cloudinary.com",
+  "images.unsplash.com",
+  "avatars.githubusercontent.com",
+  "raw.githubusercontent.com",
+  "lh3.googleusercontent.com",
+  "placehold.co",
+] as const;
+
+export const ALLOWED_NEXT_IMAGE_HOSTS = new Set<string>(
+  DEFAULT_ALLOWED_IMAGE_HOSTS
+);
+
+// Shared icon superset across Hacker & Sakura guestbook (same PostgreSQL table)
+export const HACKER_GUESTBOOK_ICONS = [
+  "👾",
+  "💀",
+  "⚡",
+  "🔐",
+  "🖥️",
+  "🤖",
+  "🛰️",
+  "📡",
+  "🟢",
+  "🔥",
+] as const;
+
+export const SAKURA_GUESTBOOK_ICONS = [
+  "🌸",
+  "🍡",
+  "🦊",
+  "⛩️",
+  "🍵",
+  "🎐",
+  "🎋",
+  "🎎",
+  "🎏",
+  "🍣",
+] as const;
+
+export const ALLOWED_GUESTBOOK_ICONS = [
+  ...HACKER_GUESTBOOK_ICONS,
+  ...SAKURA_GUESTBOOK_ICONS,
+] as const;
+
+export const GUESTBOOK_MAX_ROWS = 7;
+export const GUESTBOOK_MAX_COLS = 10;
+export const MAX_GUESTBOOK_NAME_LEN = 25;
+export const MAX_GUESTBOOK_MSG_LEN = 150;
 
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/;
 const HEADER_INJECTION_RE = /[\r\n]/;
@@ -67,6 +113,20 @@ export function isValidLang(value: unknown): value is ValidLang {
 
 export function isPublicSectionKey(key: string): boolean {
   return (PUBLIC_SECTION_KEYS as readonly string[]).includes(key);
+}
+
+export function isAdminOnlySectionKey(key: string): boolean {
+  return (ADMIN_ONLY_SECTION_KEYS as readonly string[]).includes(key);
+}
+
+export function isSingleValidEmail(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (trimmed.length < 5 || trimmed.length > 254) return false;
+  if (/[\r\n\0,;<>()[\]\\"\s]/.test(trimmed)) return false;
+  return /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(
+    trimmed
+  );
 }
 
 export function sanitizeUrl(
@@ -135,15 +195,47 @@ export function parseJsonObject<T extends Record<string, unknown>>(
   }
 }
 
-export function parseSafeImageList(raw: string | undefined | null): string[] {
-  const arr = parseJsonArray<unknown>(raw);
+export function parseSafeImageList(raw: unknown, maxItems = 30): string[] {
+  let items: unknown[] = [];
+  if (Array.isArray(raw)) {
+    items = raw;
+  } else if (typeof raw === "string") {
+    items = parseJsonArray<unknown>(raw);
+  }
   const safe: string[] = [];
-  for (const item of arr) {
+  for (const item of items) {
+    if (safe.length >= maxItems) break;
     if (typeof item !== "string") continue;
     const url = sanitizeUrl(item, { allowRelative: true });
     if (url) safe.push(url);
   }
   return safe;
+}
+
+export function getCorsHeaders(
+  req: Request,
+  methods: string,
+  allowPublicOrigin = false
+): Record<string, string> {
+  const origin = req.headers.get("origin");
+  const allowedOrigins = (process.env.ALLOWED_CORS_ORIGINS || "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+  const headers: Record<string, string> = {
+    "Access-Control-Allow-Methods": methods,
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    Vary: "Origin",
+  };
+
+  if (origin && allowedOrigins.includes(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+  } else if (allowPublicOrigin) {
+    headers["Access-Control-Allow-Origin"] = "*";
+  }
+
+  return headers;
 }
 
 export const loginSchema = z.object({
@@ -154,34 +246,45 @@ export const loginSchema = z.object({
 export const postIdSchema = z
   .string()
   .trim()
-  .min(1, "Invalid post ID")
-  .max(100);
+  .min(1, "Invalid ID")
+  .max(128)
+  .regex(/^[a-zA-Z0-9_-]+$/, "Invalid ID format");
 
-export const postInputSchema = z.object({
-  titleVi: z.string().trim().min(1, "Vietnamese title is required").max(300),
-  titleEn: z.string().trim().min(1, "English title is required").max(300),
-  titleJp: z.string().trim().min(1, "Japanese title is required").max(300),
-  contentVi: z.string().max(200_000),
-  contentEn: z.string().max(200_000),
-  contentJp: z.string().max(200_000),
-  tag: z.enum(ALLOWED_TAGS),
-  images: z.string().max(50_000).refine(
-    (val) => {
-      try {
-        const parsed: unknown = JSON.parse(val);
-        if (!Array.isArray(parsed) || parsed.length > 30) return false;
-        return parsed.every(
-          (item) =>
-            typeof item === "string" &&
-            sanitizeUrl(item, { allowRelative: true }) !== null
-        );
-      } catch {
-        return false;
-      }
-    },
-    { message: "Images must be a JSON array of up to 30 valid http(s) or relative URLs" }
-  ),
-});
+const imagesJsonSchema = z.string().max(50_000).refine(
+  (val) => {
+    try {
+      const parsed: unknown = JSON.parse(val);
+      if (!Array.isArray(parsed) || parsed.length > 30) return false;
+      return parsed.every(
+        (item) =>
+          typeof item === "string" &&
+          sanitizeUrl(item, { allowRelative: true }) !== null
+      );
+    } catch {
+      return false;
+    }
+  },
+  {
+    message:
+      "Images must be a JSON array of up to 30 valid http(s) or relative URLs",
+  }
+);
+
+// Aligned with sakura-portfolio: require at least ONE language title.
+export const postInputSchema = z
+  .object({
+    titleVi: z.string().trim().max(300),
+    titleEn: z.string().trim().max(300),
+    titleJp: z.string().trim().max(300),
+    contentVi: z.string().max(200_000),
+    contentEn: z.string().max(200_000),
+    contentJp: z.string().max(200_000),
+    tag: z.enum(ALLOWED_TAGS),
+    images: imagesJsonSchema,
+  })
+  .refine((d) => Boolean(d.titleVi || d.titleEn || d.titleJp), {
+    message: "At least one title (VI, EN, or JP) is required",
+  });
 
 export const sectionSaveSchema = z.object({
   sectionKey: z.enum(ALL_SECTION_KEYS),
@@ -192,6 +295,41 @@ export const sectionSaveSchema = z.object({
 
 export const trackVisitSchema = z.object({
   lang: z.enum(ALLOWED_LANGS),
+});
+
+export const guestbookEntrySchema = z.object({
+  name: z
+    .string()
+    .transform((v) => v.replace(/\0/g, "").trim())
+    .pipe(
+      z
+        .string()
+        .min(1, `Name must be 1-${MAX_GUESTBOOK_NAME_LEN} chars`)
+        .max(MAX_GUESTBOOK_NAME_LEN, `Name max ${MAX_GUESTBOOK_NAME_LEN} chars`)
+    ),
+  message: z
+    .string()
+    .transform((v) => v.replace(/\0/g, "").trim())
+    .pipe(
+      z
+        .string()
+        .min(1, `Message must be 1-${MAX_GUESTBOOK_MSG_LEN} chars`)
+        .max(
+          MAX_GUESTBOOK_MSG_LEN,
+          `Message max ${MAX_GUESTBOOK_MSG_LEN} chars`
+        )
+    ),
+  icon: z.enum(ALLOWED_GUESTBOOK_ICONS),
+  row: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(GUESTBOOK_MAX_ROWS - 1),
+  col: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(GUESTBOOK_MAX_COLS - 1),
 });
 
 export const chatRequestSchema = z.object({
@@ -212,9 +350,7 @@ export const contactRequestSchema = z.object({
   email: z
     .string()
     .trim()
-    .email("Invalid email address")
-    .max(254)
-    .refine((v) => !HEADER_INJECTION_RE.test(v), "Invalid email format"),
+    .refine(isSingleValidEmail, "Invalid email address"),
   subject: z
     .string()
     .trim()

@@ -5,7 +5,9 @@ import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { contactRequestSchema } from "@/lib/validation";
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024; // 4 MB
+const MAX_REQUEST_BYTES = 6 * 1024 * 1024; // 6 MB cap including multipart overhead
 
+// Unified safer allowlist with sakura-portfolio (adds .md, excludes .zip executables)
 const ALLOWED_EXTENSIONS = new Set([
   ".pdf",
   ".png",
@@ -14,10 +16,10 @@ const ALLOWED_EXTENSIONS = new Set([
   ".webp",
   ".gif",
   ".txt",
+  ".md",
   ".csv",
   ".doc",
   ".docx",
-  ".zip",
 ]);
 
 const ALLOWED_MIME_TYPES = new Set([
@@ -27,11 +29,11 @@ const ALLOWED_MIME_TYPES = new Set([
   "image/webp",
   "image/gif",
   "text/plain",
+  "text/markdown",
   "text/csv",
   "application/msword",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/zip",
-  "application/x-zip-compressed",
+  "", // Some browsers omit MIME for .md/.txt
 ]);
 
 function sanitizeFilename(original: string): string {
@@ -41,7 +43,10 @@ function sanitizeFilename(original: string): string {
 }
 
 function matchesMagicBytes(ext: string, buf: Buffer): boolean {
-  if (buf.length < 4) return ext === ".txt" || ext === ".csv";
+  if (ext === ".txt" || ext === ".md" || ext === ".csv") {
+    return !buf.includes(0x00);
+  }
+  if (buf.length < 4) return false;
   switch (ext) {
     case ".pdf":
       return buf.subarray(0, 5).toString("ascii") === "%PDF-";
@@ -65,7 +70,6 @@ function matchesMagicBytes(ext: string, buf: Buffer): boolean {
         buf.subarray(0, 4).toString("ascii") === "RIFF" &&
         buf.subarray(8, 12).toString("ascii") === "WEBP"
       );
-    case ".zip":
     case ".docx":
       return buf[0] === 0x50 && buf[1] === 0x4b;
     case ".doc":
@@ -75,9 +79,6 @@ function matchesMagicBytes(ext: string, buf: Buffer): boolean {
         buf[2] === 0x11 &&
         buf[3] === 0xe0
       );
-    case ".txt":
-    case ".csv":
-      return !buf.includes(0x00);
     default:
       return false;
   }
@@ -87,7 +88,7 @@ async function verifyRecaptcha(
   token: string,
   secret: string,
   remoteIp: string
-): Promise<boolean> {
+): Promise<{ success: boolean; hostname?: string }> {
   const body = new URLSearchParams({
     secret,
     response: token,
@@ -103,9 +104,9 @@ async function verifyRecaptcha(
     signal: AbortSignal.timeout(8000),
   });
 
-  if (!res.ok) return false;
-  const data = (await res.json()) as { success?: boolean };
-  return data.success === true;
+  if (!res.ok) return { success: false };
+  const data = (await res.json()) as { success?: boolean; hostname?: string };
+  return { success: data.success === true, hostname: data.hostname };
 }
 
 export async function POST(req: Request) {
@@ -120,6 +121,14 @@ export async function POST(req: Request) {
         status: 429,
         headers: { "Retry-After": String(rl.retryAfterSec) },
       }
+    );
+  }
+
+  const contentLength = Number(req.headers.get("content-length") || "0");
+  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) {
+    return NextResponse.json(
+      { error: "[ERROR]: PAYLOAD_TOO_LARGE (Max 4MB attachment)" },
+      { status: 413 }
     );
   }
 
@@ -156,7 +165,7 @@ export async function POST(req: Request) {
   const parsed = contactRequestSchema.safeParse({
     email: getStr("email"),
     subject: getStr("subject"),
-    message: getStr("message"),
+    message: getStr("message").replace(/\0/g, ""),
     recaptchaToken: getStr("recaptchaToken"),
   });
 
@@ -170,16 +179,37 @@ export async function POST(req: Request) {
   }
 
   try {
-    const captchaOk = await verifyRecaptcha(
+    const captcha = await verifyRecaptcha(
       parsed.data.recaptchaToken,
       recaptchaSecret,
       ip
     );
-    if (!captchaOk) {
+    if (!captcha.success) {
       return NextResponse.json(
         { error: "[ERROR]: RECAPTCHA_VERIFICATION_FAILED" },
         { status: 400 }
       );
+    }
+
+    // Prevent cross-domain reCAPTCHA token reuse in production (parity with sakura-portfolio)
+    if (process.env.NODE_ENV === "production" && captcha.hostname) {
+      const reqHost = (req.headers.get("host") || "")
+        .split(":")[0]
+        ?.toLowerCase();
+      if (
+        reqHost &&
+        reqHost !== "localhost" &&
+        reqHost !== "127.0.0.1" &&
+        captcha.hostname.toLowerCase() !== reqHost
+      ) {
+        console.warn(
+          `[CONTACT] reCAPTCHA hostname mismatch: got "${captcha.hostname}", expected "${reqHost}"`
+        );
+        return NextResponse.json(
+          { error: "[ERROR]: RECAPTCHA_DOMAIN_MISMATCH" },
+          { status: 400 }
+        );
+      }
     }
   } catch (err) {
     console.error("reCAPTCHA verification error:", err);
@@ -214,7 +244,8 @@ export async function POST(req: Request) {
       );
     }
 
-    if (maybeFile.type && !ALLOWED_MIME_TYPES.has(maybeFile.type)) {
+    const mime = (maybeFile.type || "").toLowerCase().trim();
+    if (!ALLOWED_MIME_TYPES.has(mime)) {
       return NextResponse.json(
         { error: "[ERROR]: UNSUPPORTED_FILE_TYPE" },
         { status: 400 }
@@ -232,15 +263,16 @@ export async function POST(req: Request) {
     attachments.push({
       filename: safeName,
       content: fileBuffer,
-      contentType: maybeFile.type || "application/octet-stream",
+      contentType: mime || "application/octet-stream",
     });
   }
 
+  let transporter: ReturnType<typeof nodemailer.createTransport> | null = null;
   try {
     const smtpHost = process.env.SMTP_HOST?.trim() || "smtp.gmail.com";
     const smtpPort = Number(process.env.SMTP_PORT || "465");
 
-    const transporter = nodemailer.createTransport({
+    transporter = nodemailer.createTransport({
       host: smtpHost,
       port: Number.isFinite(smtpPort) ? smtpPort : 465,
       secure: smtpPort === 465,
@@ -266,12 +298,36 @@ export async function POST(req: Request) {
       attachments,
     });
 
-    return NextResponse.json({ success: true });
+    // Generic auto-reply without echoing untrusted input (parity with sakura-portfolio)
+    let autoReplySent = true;
+    try {
+      await transporter.sendMail({
+        from: `"Vũ Trí Dũng (Terminal)" <${emailUser}>`,
+        to: parsed.data.email,
+        subject: "[Auto-Reply] Message received // Vu Tri Dung Portfolio",
+        text:
+          "Hello / Xin chào,\n\n" +
+          "Thank you for contacting Vu Tri Dung via the Terminal Portfolio.\n" +
+          "Your message has been logged and I will get back to you as soon as possible.\n\n" +
+          "If you did not submit this message, please ignore this email.\n\n" +
+          "Best regards,\nVu Tri Dung.",
+      });
+    } catch (autoReplyErr) {
+      autoReplySent = false;
+      console.warn(
+        "[CONTACT] Auto-reply failed (admin email already delivered):",
+        autoReplyErr instanceof Error ? autoReplyErr.message : autoReplyErr
+      );
+    }
+
+    return NextResponse.json({ success: true, autoReplySent });
   } catch (error) {
     console.error("Contact email send error:", error);
     return NextResponse.json(
       { error: "[ERROR]: TRANSMISSION_FAILED" },
       { status: 500 }
     );
+  } finally {
+    transporter?.close();
   }
 }

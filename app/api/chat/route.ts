@@ -11,6 +11,15 @@ import {
 
 const MAX_BODY_BYTES = 64 * 1024; // 64 KB
 const MAX_HISTORY_TURNS = 12;
+const MAX_TOTAL_HISTORY_CHARS = 12_000;
+
+// Ordered fallback models using the same single GEMINI_API_KEY (parity with sakura-portfolio).
+const FALLBACK_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-flash-latest",
+  "gemini-2.5-flash-lite",
+  "gemini-flash-lite-latest",
+] as const;
 
 type SectionRow = {
   sectionKey: string;
@@ -45,18 +54,24 @@ const LANG_NAME_MAP: Record<ValidLang, string> = {
 
 function pickLocalized(row: SectionRow | undefined, lang: ValidLang): string {
   if (!row) return "";
-  if (lang === "vi") return row.contentVi || row.contentEn || "";
-  if (lang === "jp") return row.contentJp || row.contentEn || "";
-  return row.contentEn || row.contentVi || "";
+  if (lang === "vi") return row.contentVi || row.contentEn || row.contentJp || "";
+  if (lang === "jp") return row.contentJp || row.contentEn || row.contentVi || "";
+  return row.contentEn || row.contentVi || row.contentJp || "";
 }
 
 function buildConversationContents(
   messages: Array<{ role: "user" | "ai"; content: string }>
 ): Content[] {
   const cleaned = messages
+    .map((m) => ({ role: m.role, content: m.content.replace(/\0/g, "").trim() }))
     .filter(
       (m) =>
-        !(m.role === "ai" && m.content.startsWith("[LOG]: LANG_SWITCH_TO_"))
+        m.content.length > 0 &&
+        !(
+          m.role === "ai" &&
+          (m.content.startsWith("[LOG]: LANG_SWITCH_TO_") ||
+            m.content.startsWith("[System]:"))
+        )
     )
     .slice(-MAX_HISTORY_TURNS);
 
@@ -65,9 +80,24 @@ function buildConversationContents(
   if (firstUserIdx === -1) return [];
 
   const sliced = cleaned.slice(firstUserIdx);
-  const merged: Content[] = [];
+  const lastUser = sliced[sliced.length - 1];
+  if (!lastUser || lastUser.role !== "user") return [];
 
-  for (const msg of sliced) {
+  // Keep most recent turns within the total character budget (always include final user turn).
+  let totalChars = lastUser.content.length;
+  const kept: typeof sliced = [lastUser];
+  for (let i = sliced.length - 2; i >= 0; i--) {
+    const item = sliced[i];
+    if (totalChars + item.content.length > MAX_TOTAL_HISTORY_CHARS) break;
+    totalChars += item.content.length;
+    kept.unshift(item);
+  }
+  while (kept.length > 0 && kept[0].role !== "user") {
+    kept.shift();
+  }
+
+  const merged: Content[] = [];
+  for (const msg of kept) {
     const geminiRole = msg.role === "user" ? "user" : "model";
     const last = merged[merged.length - 1];
     if (last && last.role === geminiRole && last.parts) {
@@ -83,9 +113,23 @@ function buildConversationContents(
   return merged;
 }
 
+function isQuotaOrRateError(err: unknown): boolean {
+  const status =
+    typeof err === "object" && err !== null && "status" in err
+      ? Number((err as { status?: unknown }).status)
+      : NaN;
+  if (status === 429) return true;
+  const msg = err instanceof Error ? err.message.toLowerCase() : "";
+  return (
+    msg.includes("429") ||
+    msg.includes("quota") ||
+    msg.includes("resource_exhausted")
+  );
+}
+
 export async function POST(req: Request) {
   const ip = getClientIp(req.headers);
-  const rl = checkRateLimit(`api-chat:${ip}`, 20, 5 * 60 * 1000);
+  const rl = checkRateLimit(`api-chat:${ip}`, 20, 10 * 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
       {
@@ -334,23 +378,55 @@ export async function POST(req: Request) {
       .join("\n");
 
     const ai = new GoogleGenAI({ apiKey });
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents,
-      config: {
-        systemInstruction: systemPrompt,
-        maxOutputTokens: 1024,
-      },
-    });
-
     let reply = "";
-    try {
-      reply = response.text?.trim() || "";
-    } catch {
-      reply = "";
+    let lastError: unknown = null;
+    let sawQuotaError = false;
+
+    for (const modelName of FALLBACK_MODELS) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents,
+          config: {
+            systemInstruction: systemPrompt,
+            maxOutputTokens: 1024,
+          },
+        });
+        const candidateText = response.text?.trim() || "";
+        if (candidateText) {
+          reply = candidateText;
+          break;
+        }
+      } catch (err) {
+        lastError = err;
+        if (isQuotaOrRateError(err)) {
+          sawQuotaError = true;
+        }
+        console.warn(`[CHAT] Model ${modelName} failed, trying next fallback.`);
+      }
     }
 
     if (!reply) {
+      if (sawQuotaError) {
+        return NextResponse.json(
+          {
+            reply:
+              language === "vi"
+                ? "SYSTEM_BUSY: AI đang quá tải quota, vui lòng thử lại sau ít phút."
+                : language === "jp"
+                ? "SYSTEM_BUSY: AIが混雑しています。しばらくしてからお試しください。"
+                : "SYSTEM_BUSY: AI quota temporarily exhausted. Please retry shortly.",
+          },
+          { status: 429 }
+        );
+      }
+      if (lastError) {
+        console.error("All Gemini fallback models failed:", lastError);
+        return NextResponse.json(
+          { reply: "SYSTEM_ERROR: Neural Link Interrupted." },
+          { status: 502 }
+        );
+      }
       reply = "SYSTEM_NOTICE: Response was blocked or empty. Please rephrase.";
     }
 
@@ -360,7 +436,7 @@ export async function POST(req: Request) {
         data: {
           mode: theme,
           message: lastMsg.content.slice(0, 2000),
-          response: reply.slice(0, 8000),
+          response: reply.slice(0, 4000),
         },
       });
     } catch (logError) {
