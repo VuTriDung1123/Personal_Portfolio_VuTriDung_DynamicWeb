@@ -1,95 +1,298 @@
 "use server";
 
-import prisma from "./prisma"; 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
+import prisma from "./prisma";
+import {
+  clearAdminSession,
+  createAdminSession,
+  isAdminAuthenticated,
+  requireAdmin,
+  verifyAdminCredentials,
+} from "./auth";
+import { checkRateLimit, getClientIp } from "./rate-limit";
+import {
+  ALLOWED_TAGS,
+  PUBLIC_SECTION_KEYS,
+  isPublicSectionKey,
+  loginSchema,
+  postIdSchema,
+  postInputSchema,
+  sectionSaveSchema,
+  trackVisitSchema,
+  validateSectionPayload,
+} from "./validation";
 
-// --- ADMIN AUTH ---
-export async function checkAdmin(formData: FormData) {
-  const username = formData.get("username") as string;
-  const password = formData.get("password") as string;
-  
-  const VALID_USER = "admin"; 
-  const VALID_PASS = "Dung2005";
-  
-  if (username?.trim() === VALID_USER && password?.trim() === VALID_PASS) {
-    return { success: true };
-  }
-  return { success: false };
+function getFormString(formData: FormData, key: string): string {
+  const value = formData.get(key);
+  return typeof value === "string" ? value : "";
 }
 
-// --- BLOG MANAGER ---
-export async function createPost(formData: FormData) {
-  const data = {
-    titleVi: formData.get("titleVi") as string || "",
-    titleEn: formData.get("titleEn") as string || "",
-    titleJp: formData.get("titleJp") as string || "",
-    contentVi: formData.get("contentVi") as string || "",
-    contentEn: formData.get("contentEn") as string || "",
-    contentJp: formData.get("contentJp") as string || "",
-    tag: formData.get("tag") as string || "general",
-    images: (formData.get("images") as string) || "[]",
-  };
+// --- 1. ADMIN AUTH ---
+export async function checkAdmin(
+  formData: FormData
+): Promise<{ success: boolean; error?: string }> {
+  const reqHeaders = await headers();
+  const ip = getClientIp(reqHeaders);
+  const rl = checkRateLimit(`admin-login:${ip}`, 8, 15 * 60 * 1000);
+  if (!rl.allowed) {
+    return {
+      success: false,
+      error: `Too many login attempts. Retry in ${rl.retryAfterSec}s.`,
+    };
+  }
+
+  const parsed = loginSchema.safeParse({
+    username: getFormString(formData, "username"),
+    password: getFormString(formData, "password"),
+  });
+
+  if (!parsed.success) {
+    return { success: false, error: "Invalid username or password." };
+  }
+
+  const verified = verifyAdminCredentials(
+    parsed.data.username,
+    parsed.data.password
+  );
+  if (verified.misconfigured) {
+    console.error(
+      "Admin authentication is not configured. Set ADMIN_USERNAME, ADMIN_PASSWORD_HASH (or ADMIN_PASSWORD), and ADMIN_SESSION_SECRET (>= 32 chars)."
+    );
+    return {
+      success: false,
+      error: "Admin authentication is not configured on the server.",
+    };
+  }
+
+  if (!verified.ok) {
+    return { success: false, error: "Invalid username or password." };
+  }
+
+  const created = await createAdminSession(parsed.data.username);
+  if (!created) {
+    return { success: false, error: "Failed to initialize session." };
+  }
+
+  return { success: true };
+}
+
+export async function logoutAdmin(): Promise<{ success: boolean }> {
+  await clearAdminSession();
+  return { success: true };
+}
+
+export async function getAdminSession(): Promise<{ authenticated: boolean }> {
+  return { authenticated: await isAdminAuthenticated() };
+}
+
+// --- 2. BLOG MANAGER ---
+export async function createPost(
+  formData: FormData
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    await requireAdmin();
+  } catch {
+    return { success: false, error: "Unauthorized." };
+  }
+
+  const parsed = postInputSchema.safeParse({
+    titleVi: getFormString(formData, "titleVi"),
+    titleEn: getFormString(formData, "titleEn"),
+    titleJp: getFormString(formData, "titleJp"),
+    contentVi: getFormString(formData, "contentVi"),
+    contentEn: getFormString(formData, "contentEn"),
+    contentJp: getFormString(formData, "contentJp"),
+    tag: getFormString(formData, "tag") || "general",
+    images: getFormString(formData, "images") || "[]",
+  });
+
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message || "Invalid post data.",
+    };
+  }
 
   try {
-    await prisma.post.create({ data });
+    await prisma.post.create({ data: parsed.data });
     revalidatePath("/");
     revalidatePath("/blog");
     revalidatePath("/admin");
+    return { success: true };
   } catch (error) {
-    console.error("Create error:", error);
+    console.error("Create post error:", error);
+    return { success: false, error: "Database error while creating post." };
   }
 }
 
-export async function updatePost(formData: FormData) {
-  const id = formData.get("id") as string;
-  const data = {
-    titleVi: formData.get("titleVi") as string || "",
-    titleEn: formData.get("titleEn") as string || "",
-    titleJp: formData.get("titleJp") as string || "",
-    contentVi: formData.get("contentVi") as string || "",
-    contentEn: formData.get("contentEn") as string || "",
-    contentJp: formData.get("contentJp") as string || "",
-    tag: formData.get("tag") as string || "general",
-    images: (formData.get("images") as string) || "[]",
-  };
+export async function updatePost(
+  formData: FormData
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    await requireAdmin();
+  } catch {
+    return { success: false, error: "Unauthorized." };
+  }
+
+  const idResult = postIdSchema.safeParse(getFormString(formData, "id"));
+  if (!idResult.success) {
+    return { success: false, error: "Invalid post ID." };
+  }
+
+  const parsed = postInputSchema.safeParse({
+    titleVi: getFormString(formData, "titleVi"),
+    titleEn: getFormString(formData, "titleEn"),
+    titleJp: getFormString(formData, "titleJp"),
+    contentVi: getFormString(formData, "contentVi"),
+    contentEn: getFormString(formData, "contentEn"),
+    contentJp: getFormString(formData, "contentJp"),
+    tag: getFormString(formData, "tag") || "general",
+    images: getFormString(formData, "images") || "[]",
+  });
+
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message || "Invalid post data.",
+    };
+  }
 
   try {
-    await prisma.post.update({ where: { id }, data });
+    await prisma.post.update({
+      where: { id: idResult.data },
+      data: parsed.data,
+    });
     revalidatePath("/");
     revalidatePath("/blog");
+    revalidatePath(`/blog/${idResult.data}`);
     revalidatePath("/admin");
     return { success: true };
   } catch (error) {
-    console.error("Update error:", error);
-    return { success: false, error };
+    console.error("Update post error:", error);
+    return { success: false, error: "Database error while updating post." };
   }
 }
 
-export async function deletePost(id: string) {
-    try {
-        await prisma.post.delete({ where: { id } });
-        revalidatePath("/");
-        revalidatePath("/blog");
-        revalidatePath("/admin");
-    } catch (error) {
-        console.error("Delete error:", error);
-    }
+export async function deletePost(
+  id: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    await requireAdmin();
+  } catch {
+    return { success: false, error: "Unauthorized." };
+  }
+
+  const idResult = postIdSchema.safeParse(id);
+  if (!idResult.success) {
+    return { success: false, error: "Invalid post ID." };
+  }
+
+  try {
+    await prisma.post.delete({ where: { id: idResult.data } });
+    revalidatePath("/");
+    revalidatePath("/blog");
+    revalidatePath(`/blog/${idResult.data}`);
+    revalidatePath("/admin");
+    return { success: true };
+  } catch (error) {
+    console.error("Delete post error:", error);
+    return { success: false, error: "Database error while deleting post." };
+  }
 }
 
 export async function getAllPosts() {
-  try { return await prisma.post.findMany({ orderBy: { createdAt: "desc" } }); } catch { return []; }
+  try {
+    return await prisma.post.findMany({ orderBy: { createdAt: "desc" } });
+  } catch (error) {
+    console.error("Fetch all posts error:", error);
+    return [];
+  }
 }
 
 export async function getPostsByTag(tag: string) {
-  try { return await prisma.post.findMany({ where: { tag }, orderBy: { createdAt: "desc" } }); } catch { return []; }
+  if (!(ALLOWED_TAGS as readonly string[]).includes(tag)) return [];
+  try {
+    return await prisma.post.findMany({
+      where: { tag },
+      orderBy: { createdAt: "desc" },
+    });
+  } catch (error) {
+    console.error("Fetch posts by tag error:", error);
+    return [];
+  }
 }
 
 export async function getPostById(id: string) {
-  try { return await prisma.post.findUnique({ where: { id } }); } catch { return null; }
+  const idResult = postIdSchema.safeParse(id);
+  if (!idResult.success) return null;
+  try {
+    return await prisma.post.findUnique({ where: { id: idResult.data } });
+  } catch (error) {
+    console.error("Fetch post by id error:", error);
+    return null;
+  }
 }
 
-// --- SECTION CONTENT MANAGER ---
+// Batched public loader for the Home page (2 queries instead of 17).
+export async function getHomePageData() {
+  try {
+    const [posts, sectionRows] = await Promise.all([
+      prisma.post.findMany({
+        select: {
+          id: true,
+          titleVi: true,
+          titleEn: true,
+          titleJp: true,
+          tag: true,
+          images: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+      prisma.pageSection.findMany({
+        where: {
+          sectionKey: {
+            in: PUBLIC_SECTION_KEYS.filter((k) => k !== "faq_data"),
+          },
+        },
+        select: {
+          sectionKey: true,
+          contentEn: true,
+          contentVi: true,
+          contentJp: true,
+        },
+      }),
+    ]);
+
+    const sections: Record<
+      string,
+      { contentEn: string; contentVi: string; contentJp: string }
+    > = {};
+    for (const row of sectionRows) {
+      sections[row.sectionKey] = {
+        contentEn: row.contentEn,
+        contentVi: row.contentVi,
+        contentJp: row.contentJp,
+      };
+    }
+
+    return { posts, sections };
+  } catch (error) {
+    console.error("Fetch home page data error:", error);
+    return { posts: [], sections: {} };
+  }
+}
+
+// --- 3. SECTION CONTENT MANAGER ---
 export async function getSectionContent(key: string) {
+  if (typeof key !== "string" || !key.trim()) return null;
+
+  if (!isPublicSectionKey(key)) {
+    const authed = await isAdminAuthenticated();
+    if (!authed) return null;
+  }
+
   try {
     return await prisma.pageSection.findUnique({ where: { sectionKey: key } });
   } catch (error) {
@@ -98,24 +301,134 @@ export async function getSectionContent(key: string) {
   }
 }
 
-export async function saveSectionContent(formData: FormData) {
-  const sectionKey = formData.get("sectionKey") as string;
-  const contentEn = formData.get("contentEn") as string;
-  const contentVi = formData.get("contentVi") as string;
-  const contentJp = formData.get("contentJp") as string;
+export async function saveSectionContent(
+  formData: FormData
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    await requireAdmin();
+  } catch {
+    return { success: false, error: "Unauthorized." };
+  }
+
+  const parsed = sectionSaveSchema.safeParse({
+    sectionKey: getFormString(formData, "sectionKey"),
+    contentEn: getFormString(formData, "contentEn"),
+    contentVi: getFormString(formData, "contentVi"),
+    contentJp: getFormString(formData, "contentJp"),
+  });
+
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message || "Invalid section data.",
+    };
+  }
+
+  const { sectionKey, contentEn, contentVi, contentJp } = parsed.data;
+  const payloadErr = validateSectionPayload(
+    sectionKey,
+    contentEn,
+    contentVi,
+    contentJp
+  );
+  if (payloadErr) {
+    return { success: false, error: payloadErr };
+  }
 
   try {
     await prisma.pageSection.upsert({
-      where: { sectionKey: sectionKey },
+      where: { sectionKey },
       update: { contentEn, contentVi, contentJp },
       create: { sectionKey, contentEn, contentVi, contentJp },
     });
 
-    revalidatePath("/"); 
-    revalidatePath("/admin"); 
+    revalidatePath("/");
+    revalidatePath("/blog");
+    revalidatePath("/faq");
+    revalidatePath("/admin");
     return { success: true };
   } catch (error) {
     console.error("Save section error:", error);
-    return { success: false };
+    return { success: false, error: "Database error while saving section." };
+  }
+}
+
+// --- 4. ANALYTICS (TRACKING) ---
+export async function trackVisit(lang: string): Promise<void> {
+  const parsed = trackVisitSchema.safeParse({ lang });
+  if (!parsed.success) return;
+
+  const reqHeaders = await headers();
+  const ip = getClientIp(reqHeaders);
+  const rl = checkRateLimit(`track-visit:${ip}`, 30, 10 * 60 * 1000);
+  if (!rl.allowed) return;
+
+  const userAgent = (reqHeaders.get("user-agent") || "").slice(0, 300);
+
+  try {
+    await prisma.visit.create({
+      data: {
+        lang: parsed.data.lang,
+        userAgent,
+      },
+    });
+  } catch (error) {
+    console.error("Tracking error:", error);
+  }
+}
+
+export async function getAnalyticsData(): Promise<{
+  success: boolean;
+  totalVisits: number;
+  langCount: Record<string, number>;
+  chatLogs: Array<{
+    id: string;
+    mode: string;
+    message: string;
+    response: string;
+    createdAt: Date;
+  }>;
+  error?: string;
+}> {
+  try {
+    await requireAdmin();
+  } catch {
+    return {
+      success: false,
+      totalVisits: 0,
+      langCount: {},
+      chatLogs: [],
+      error: "Unauthorized.",
+    };
+  }
+
+  try {
+    const [totalVisits, groupedLangs, chatLogs] = await Promise.all([
+      prisma.visit.count(),
+      prisma.visit.groupBy({
+        by: ["lang"],
+        _count: { lang: true },
+      }),
+      prisma.chatLog.findMany({
+        orderBy: { createdAt: "desc" },
+        take: 100,
+      }),
+    ]);
+
+    const langCount: Record<string, number> = {};
+    for (const row of groupedLangs) {
+      langCount[row.lang] = row._count.lang;
+    }
+
+    return { success: true, totalVisits, langCount, chatLogs };
+  } catch (error) {
+    console.error("Fetch analytics error:", error);
+    return {
+      success: false,
+      totalVisits: 0,
+      langCount: {},
+      chatLogs: [],
+      error: "Database error while fetching analytics.",
+    };
   }
 }
