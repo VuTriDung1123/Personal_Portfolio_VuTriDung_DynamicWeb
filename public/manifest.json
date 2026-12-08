@@ -1,0 +1,28 @@
+{
+  "name": "Vu Tri Dung Portfolio - Terminal",
+  "short_name": "VTD Terminal",
+  "description": "Personal Portfolio of Vu Tri Dung - Hacker / Cyber Terminal Edition",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#050505",
+  "theme_color": "#00ff41",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "32x32",
+      "type": "image/x-icon"
+    },
+    {
+      "src": "/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

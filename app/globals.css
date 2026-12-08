@@ -1,14 +1,11 @@
-/* 1. Import Fonts (VT323 + Noto Sans JP fallback for Japanese glyphs) */
-@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&family=VT323&display=swap&subset=vietnamese');
-
-/* 2. Tailwind v4 & Plugins */
+/* 1. Tailwind v4 & Plugins (fonts self-hosted via next/font/google in layout.tsx) */
 @import "tailwindcss";
 @plugin "tailwindcss-animate";
 @plugin "@tailwindcss/typography";
 
-/* 3. Variables & Font */
+/* 2. Variables & Font */
 :root {
-  --font-pixel: 'VT323', 'Noto Sans JP', monospace;
+  --font-pixel: var(--font-vt323), var(--font-noto-sans-jp), ui-monospace, monospace;
   --bg-color: transparent;
   --text-color: #e0e0e0;
   --accent-color: #00ff41;
@@ -360,6 +357,28 @@ nav#navbar {
   100% {
     top: 100%;
   }
+}
+
+@keyframes hacker-cursor-fade {
+  0% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -18px) scale(0.6);
+  }
+}
+.cursor-trail-bit {
+  position: fixed;
+  pointer-events: none;
+  z-index: 9995;
+  color: #00ff41;
+  font-size: 13px;
+  font-family: var(--font-pixel);
+  text-shadow: 0 0 6px #00ff41;
+  user-select: none;
+  animation: hacker-cursor-fade 0.65s ease-out forwards;
 }
 
 @media (max-width: 768px) {

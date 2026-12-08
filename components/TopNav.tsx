@@ -28,6 +28,7 @@ const NAV_ITEMS = [
   "projects",
   "blog",
   "gallery",
+  "guestbook",
   "faq",
   "contact",
 ] as const;
@@ -57,7 +58,7 @@ export default function TopNav({
     typeof t.btn_resume === "string" && t.btn_resume ? t.btn_resume : "CV";
 
   const row1 = NAV_ITEMS.slice(0, 7);
-  const row2 = NAV_ITEMS.slice(7, 13);
+  const row2 = NAV_ITEMS.slice(7);
 
   const renderNavLink = (item: string) => {
     let href = "";
@@ -65,6 +66,9 @@ export default function TopNav({
     if (item === "blog") {
       href = "/blog";
       label = getNavText("nav_blog");
+    } else if (item === "guestbook") {
+      href = "/guestbook";
+      label = getNavText("nav_guestbook");
     } else if (item === "faq") {
       href = "/faq";
       label = "FAQ / HELP";
@@ -78,8 +82,9 @@ export default function TopNav({
 
     const isActive =
       (item === "home" && pathname === "/") ||
-      (item === "blog" && pathname.includes("/blog")) ||
-      (item === "faq" && pathname.includes("/faq"));
+      (item === "blog" && pathname.startsWith("/blog")) ||
+      (item === "guestbook" && pathname.startsWith("/guestbook")) ||
+      (item === "faq" && pathname.startsWith("/faq"));
 
     return (
       <Link

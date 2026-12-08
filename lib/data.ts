@@ -14,7 +14,8 @@ export const translations = {
     nav_proj: "Projects",
     nav_gallery: "Gallery",
     nav_contact: "Contact",
-    nav_blog: "Blog", 
+    nav_blog: "Blog",
+    nav_guestbook: "Guestbook",
 
     hero_greeting: "HELLO, WORLD!",
     hero_iam: "I am a",
@@ -109,7 +110,8 @@ export const translations = {
     nav_proj: "Dự Án",
     nav_gallery: "Thư Viện",
     nav_contact: "Liên Hệ",
-    nav_blog: "Bài Viết", 
+    nav_blog: "Bài Viết",
+    nav_guestbook: "Lưu Bút",
 
     hero_greeting: "XIN CHÀO!",
     hero_iam: "Tôi là một",
@@ -204,7 +206,8 @@ export const translations = {
     nav_proj: "プロジェクト",
     nav_gallery: "ギャラリー",
     nav_contact: "連絡先",
-    nav_blog: "ブログ", 
+    nav_blog: "ブログ",
+    nav_guestbook: "掲示板",
 
     hero_greeting: "こんにちは!",
     hero_iam: "私は",
