@@ -9,7 +9,11 @@ interface Props {
   delay?: number;
 }
 
-export default function ScrollReveal({ children, width = "100%", delay = 0 }: Props) {
+export default function ScrollReveal({
+  children,
+  width = "100%",
+  delay = 0,
+}: Props) {
   const ref = useRef(null);
   const isInView = useInView(ref, { once: true, margin: "-50px" });
   const mainControls = useAnimation();
@@ -21,7 +25,7 @@ export default function ScrollReveal({ children, width = "100%", delay = 0 }: Pr
   }, [isInView, mainControls]);
 
   return (
-    <div ref={ref} style={{ width, position: "relative", overflow: "hidden" }}>
+    <div ref={ref} style={{ width, position: "relative", overflow: "visible" }}>
       <motion.div
         variants={{
           hidden: { opacity: 0, y: 50 },
@@ -29,7 +33,7 @@ export default function ScrollReveal({ children, width = "100%", delay = 0 }: Pr
         }}
         initial="hidden"
         animate={mainControls}
-        transition={{ duration: 0.7, delay: delay, ease: [0.17, 0.55, 0.55, 1] }}
+        transition={{ duration: 0.7, delay, ease: [0.17, 0.55, 0.55, 1] }}
       >
         {children}
       </motion.div>
